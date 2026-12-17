@@ -21,24 +21,32 @@ import {
 export const AdminDashboard: React.FC = () => {
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     const fetchStats = async () => {
-      setIsLoading(true);
       try {
         const data = await api.getAdminStats();
         setStats(data);
+        setError('');
       } catch (e) {
         console.error('Error fetching admin stats', e);
+        setError('Could not refresh administrative statistics.');
       } finally {
         setIsLoading(false);
       }
     };
-    fetchStats();
+    void fetchStats();
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void fetchStats(); }, 15000);
+    return () => window.clearInterval(timer);
   }, []);
 
-  if (isLoading || !stats) {
+  if (isLoading) {
     return <LoadingSpinner message="Loading Krishisetu administrative overview..." />;
+  }
+
+  if (!stats) {
+    return <div role="alert" className="max-w-7xl mx-auto px-4 py-10 text-rose-700">{error || 'Administrative statistics are unavailable.'} <Link to="/admin/bookings" className="underline">Inspect rental activity</Link></div>;
   }
 
   return (
@@ -58,6 +66,7 @@ export const AdminDashboard: React.FC = () => {
         </div>
       </div>
 
+      {error && <p role="alert" className="text-sm text-rose-700">{error} Showing previously loaded statistics.</p>}
       {/* Metric Stats Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
@@ -122,8 +131,21 @@ export const AdminDashboard: React.FC = () => {
           </div>
           <h3 className="text-base font-bold text-slate-900">FCFS Rental Queue</h3>
           <p className="text-xs text-slate-500 leading-relaxed">
-            Inspect live booking requests, 24-hour confirmation windows, and queue sequence priorities.
+            Inspect rental requests, owner approvals, completed rentals and waiting-list priorities.
           </p>
+          <dl className="grid grid-cols-2 gap-2 text-xs">
+            {[
+              ['Total rental requests', stats.total_bookings],
+              ['Awaiting approval', stats.pending_rental_requests],
+              ['Waiting / notified', stats.active_queue_entries],
+              ['Completed rentals', stats.completed_rentals],
+            ].map(([label, value]) => (
+              <div key={label} className="rounded-lg bg-slate-50 p-2">
+                <dt className="text-slate-500">{label}</dt>
+                <dd className="font-bold text-slate-900 text-lg">{value}</dd>
+              </div>
+            ))}
+          </dl>
           <Link to="/admin/bookings" className="block pt-2">
             <Button variant="outline" size="sm" className="w-full" rightIcon={<ArrowRight className="w-4 h-4" />}>
               Inspect FCFS Queues
@@ -167,7 +189,7 @@ export const AdminDashboard: React.FC = () => {
               <Database className="w-3.5 h-3.5 text-blue-400" /> Normalized Schemas
             </h4>
             <p className="text-slate-400 leading-relaxed">
-              PostgreSQL relational models for <code className="text-slate-200 font-mono">users, products, orders, order_items, equipment, booking_requests</code> with foreign key constraints, indexes, and Alembic migrations.
+              PostgreSQL relational models for <code className="text-slate-200 font-mono">users, products, orders, order_items, equipment_listings, rental_records, rental_queue, rental_payments</code> with foreign key constraints, indexes, and Alembic migrations.
             </p>
           </div>
 

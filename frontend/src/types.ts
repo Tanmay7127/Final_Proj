@@ -168,6 +168,9 @@ export interface AdminStats {
   total_equipment: number;
   total_orders: number;
   total_bookings: number;
+  pending_rental_requests: number;
+  active_queue_entries: number;
+  completed_rentals: number;
   total_revenue: number;
 }
 
@@ -233,8 +236,32 @@ export interface RentalQueueEntry {
   requested_start_date: string;
   requested_end_date: string;
   queue_position: number;
-  queue_status: 'waiting' | 'notified' | 'fulfilled' | 'cancelled';
+  queue_status: 'waiting' | 'notified' | 'claimed' | 'fulfilled' | 'cancelled';
   created_at: string;
+}
+
+export interface AdminRentalRecord extends RentalRecord {
+  owner_id: number;
+  owner_name: string;
+  owner_phone?: string;
+  equipment_reference?: string;
+  paid_amount: number;
+  can_cancel: boolean;
+}
+
+export interface AdminRentalQueueEntry extends RentalQueueEntry {
+  owner_id: number;
+  owner_name: string;
+  owner_phone?: string;
+  equipment_reference?: string;
+  farmer_phone?: string;
+  location?: string;
+}
+
+export interface AdminRentalActivity {
+  rentals: AdminRentalRecord[];
+  queue: AdminRentalQueueEntry[];
+  legacy_bookings: BookingRequest[];
 }
 
 export interface AvailabilityCheck {
