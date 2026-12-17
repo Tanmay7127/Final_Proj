@@ -1,9 +1,11 @@
+import re
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
 from backend.database import get_db
-from backend.models import Product, ProductCategory, User, UserRole
+from backend.models import OrderItem, Product, User, UserRole
 from backend.schemas import ProductCreate, ProductUpdate, ProductResponse
 from backend.auth import get_current_user, require_roles
 
@@ -75,17 +77,15 @@ def get_product_by_id(id: int, db: Session = Depends(get_db)):
         resp.vendor_name = product.vendor.name
     return resp
 
-import re
-
-def get_next_product_id(db: Session) -> str:
+def _generate_candidate_product_id(db: Session, offset: int = 0) -> str:
     max_num = 0
-    prods = db.query(Product.product_id).all()
-    for (pid,) in prods:
+    for (pid,) in db.query(Product.product_id).all():
         if pid and pid.startswith("P"):
-            digits = re.findall(r'\d+', pid)
+            digits = re.findall(r"\d+", pid)
             if digits:
                 max_num = max(max_num, int(digits[0]))
-    return f"P{max_num + 1:03d}"
+    return f"P{max_num + 1 + offset:03d}"
+
 
 @router.post("", response_model=ProductResponse, status_code=status.HTTP_201_CREATED)
 def create_product(
@@ -96,24 +96,34 @@ def create_product(
     availability = prod_in.availability_status or (
         "OUT_OF_STOCK" if prod_in.stock <= 0 else "LOW_STOCK" if prod_in.stock <= 15 else "IN_STOCK"
     )
-    prod_id = prod_in.product_id or get_next_product_id(db)
-    product = Product(
-        product_id=prod_id,
-        vendor_id=current_user.id,
-        name=prod_in.name,
-        category=prod_in.category,
-        description=prod_in.description,
-        price=prod_in.price,
-        stock=prod_in.stock,
-        availability_status=availability,
-        image_url=prod_in.image_url,
-    )
-    db.add(product)
-    db.commit()
-    db.refresh(product)
-    resp = ProductResponse.model_validate(product)
-    resp.vendor_name = current_user.name
-    return resp
+    max_attempts = 1 if prod_in.product_id else 5
+    for attempt in range(max_attempts):
+        prod_id = prod_in.product_id or _generate_candidate_product_id(db, offset=attempt)
+        product = Product(
+            product_id=prod_id,
+            vendor_id=current_user.id,
+            name=prod_in.name,
+            category=prod_in.category,
+            description=prod_in.description,
+            price=prod_in.price,
+            stock=prod_in.stock,
+            availability_status=availability,
+            image_url=prod_in.image_url,
+        )
+        db.add(product)
+        try:
+            db.commit()
+            db.refresh(product)
+            resp = ProductResponse.model_validate(product)
+            resp.vendor_name = current_user.name
+            return resp
+        except IntegrityError:
+            db.rollback()
+            if prod_in.product_id or attempt == max_attempts - 1:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Product ID conflict. Please retry.",
+                )
 
 @router.put("/{id}", response_model=ProductResponse)
 def update_product(
@@ -154,6 +164,13 @@ def delete_product(
         raise HTTPException(status_code=404, detail="Product not found")
     if product.vendor_id != current_user.id and current_user.role != UserRole.ADMIN:
         raise HTTPException(status_code=403, detail="Not authorized to delete this product")
+
+    in_orders = db.query(OrderItem).filter(OrderItem.product_id == product.id).first()
+    if in_orders:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Cannot delete product because it is referenced by existing orders.",
+        )
 
     db.delete(product)
     db.commit()

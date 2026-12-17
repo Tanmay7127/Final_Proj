@@ -1,4 +1,4 @@
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 from typing import Optional, List
 from datetime import datetime, date
 from decimal import Decimal
@@ -71,25 +71,25 @@ class ResetPasswordRequest(BaseModel):
 
 # Product Schemas
 class ProductBase(BaseModel):
-    name: str
+    name: str = Field(..., min_length=2, max_length=255)
     category: ProductCategory
-    description: str
-    price: float
-    stock: int
-    availability_status: Optional[str] = "IN_STOCK"
-    image_url: str
+    description: str = Field(..., min_length=1, max_length=5000)
+    price: float = Field(..., gt=0)
+    stock: int = Field(..., ge=0)
+    availability_status: Optional[str] = Field(default="IN_STOCK", max_length=50)
+    image_url: str = Field(..., min_length=1, max_length=500)
 
 class ProductCreate(ProductBase):
-    product_id: Optional[str] = None
+    product_id: Optional[str] = Field(default=None, max_length=20)
 
 class ProductUpdate(BaseModel):
-    name: Optional[str] = None
+    name: Optional[str] = Field(default=None, min_length=2, max_length=255)
     category: Optional[ProductCategory] = None
-    description: Optional[str] = None
-    price: Optional[float] = None
-    stock: Optional[int] = None
-    availability_status: Optional[str] = None
-    image_url: Optional[str] = None
+    description: Optional[str] = Field(default=None, min_length=1, max_length=5000)
+    price: Optional[float] = Field(default=None, gt=0)
+    stock: Optional[int] = Field(default=None, ge=0)
+    availability_status: Optional[str] = Field(default=None, max_length=50)
+    image_url: Optional[str] = Field(default=None, min_length=1, max_length=500)
 
 class ProductResponse(ProductBase):
     id: int
@@ -105,7 +105,7 @@ class ProductResponse(ProductBase):
 # Cart Schemas
 class CartItemCreate(BaseModel):
     product_id: int
-    quantity: int = 1
+    quantity: int = Field(default=1, ge=1)
 
 class CartItemUpdate(BaseModel):
     quantity: int
@@ -124,7 +124,7 @@ class CartItemResponse(BaseModel):
 # Order Schemas
 class OrderItemCreate(BaseModel):
     product_id: int
-    quantity: int
+    quantity: int = Field(..., ge=1)
     price_at_purchase: Optional[float] = None
 
 class OrderItemResponse(BaseModel):
@@ -139,9 +139,9 @@ class OrderItemResponse(BaseModel):
         from_attributes = True
 
 class OrderCreate(BaseModel):
-    delivery_address: Optional[str] = "Registered Farm Address"
-    razorpay_order_id: Optional[str] = None
-    razorpay_payment_id: Optional[str] = None
+    delivery_address: Optional[str] = Field(default="Registered Farm Address", max_length=500)
+    razorpay_order_id: Optional[str] = Field(default=None, max_length=255)
+    razorpay_payment_id: Optional[str] = Field(default=None, max_length=255)
     items: Optional[List[OrderItemCreate]] = None
 
 class OrderUpdateStatus(BaseModel):
@@ -165,32 +165,32 @@ class OrderResponse(BaseModel):
 
 # Equipment Schemas
 class EquipmentBase(BaseModel):
-    name: str
+    name: str = Field(..., min_length=2, max_length=255)
     type: EquipmentType
-    description: str
-    specifications: str
-    rate: float
+    description: str = Field(..., min_length=1, max_length=5000)
+    specifications: str = Field(..., min_length=1, max_length=5000)
+    rate: float = Field(..., gt=0)
     rate_unit: RateUnit
-    location: str
-    stock_quantity: Optional[int] = 1
-    availability_status: Optional[str] = "AVAILABLE"
-    image_url: str
+    location: str = Field(..., min_length=2, max_length=255)
+    stock_quantity: Optional[int] = Field(default=1, ge=0)
+    availability_status: Optional[str] = Field(default="AVAILABLE", max_length=50)
+    image_url: str = Field(..., min_length=1, max_length=500)
 
 class EquipmentCreate(EquipmentBase):
-    rental_id: Optional[str] = None
-    product_id: Optional[str] = None
+    rental_id: Optional[str] = Field(default=None, max_length=20)
+    product_id: Optional[str] = Field(default=None, max_length=20)
 
 class EquipmentUpdate(BaseModel):
-    name: Optional[str] = None
+    name: Optional[str] = Field(default=None, min_length=2, max_length=255)
     type: Optional[EquipmentType] = None
-    description: Optional[str] = None
-    specifications: Optional[str] = None
-    rate: Optional[float] = None
+    description: Optional[str] = Field(default=None, min_length=1, max_length=5000)
+    specifications: Optional[str] = Field(default=None, min_length=1, max_length=5000)
+    rate: Optional[float] = Field(default=None, gt=0)
     rate_unit: Optional[RateUnit] = None
-    location: Optional[str] = None
-    stock_quantity: Optional[int] = None
-    availability_status: Optional[str] = None
-    image_url: Optional[str] = None
+    location: Optional[str] = Field(default=None, min_length=2, max_length=255)
+    stock_quantity: Optional[int] = Field(default=None, ge=0)
+    availability_status: Optional[str] = Field(default=None, max_length=50)
+    image_url: Optional[str] = Field(default=None, min_length=1, max_length=500)
 
 class EquipmentResponse(EquipmentBase):
     id: int
@@ -210,6 +210,12 @@ class BookingCreate(BaseModel):
     equipment_id: int
     start_date: datetime
     end_date: datetime
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        if self.start_date >= self.end_date:
+            raise ValueError("start_date must be strictly before end_date.")
+        return self
 
 class BookingResponse(BaseModel):
     id: int
@@ -258,31 +264,31 @@ class AdminStatsResponse(BaseModel):
 
 # 1. Equipment Listings Schemas
 class EquipmentListingBase(BaseModel):
-    equipment_name: str
-    category: str
-    description: Optional[str] = None
-    specifications: Optional[str] = None
-    price_per_day: float
-    total_quantity: int
-    location: Optional[str] = None
-    listing_status: Optional[str] = "active"
-    image_url: Optional[str] = None
-    rental_id: Optional[str] = None
+    equipment_name: str = Field(..., min_length=2, max_length=255)
+    category: str = Field(..., min_length=1, max_length=100)
+    description: Optional[str] = Field(default=None, max_length=5000)
+    specifications: Optional[str] = Field(default=None, max_length=5000)
+    price_per_day: float = Field(..., gt=0)
+    total_quantity: int = Field(..., ge=1)
+    location: Optional[str] = Field(default=None, max_length=255)
+    listing_status: Optional[str] = Field(default="active", max_length=50)
+    image_url: Optional[str] = Field(default=None, max_length=500)
+    rental_id: Optional[str] = Field(default=None, max_length=20)
 
 class EquipmentListingCreate(EquipmentListingBase):
     pass
 
 class EquipmentListingUpdate(BaseModel):
-    equipment_name: Optional[str] = None
-    category: Optional[str] = None
-    description: Optional[str] = None
-    specifications: Optional[str] = None
-    price_per_day: Optional[float] = None
-    total_quantity: Optional[int] = None
-    location: Optional[str] = None
-    listing_status: Optional[str] = None
-    image_url: Optional[str] = None
-    rental_id: Optional[str] = None
+    equipment_name: Optional[str] = Field(default=None, min_length=2, max_length=255)
+    category: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    description: Optional[str] = Field(default=None, max_length=5000)
+    specifications: Optional[str] = Field(default=None, max_length=5000)
+    price_per_day: Optional[float] = Field(default=None, gt=0)
+    total_quantity: Optional[int] = Field(default=None, ge=1)
+    location: Optional[str] = Field(default=None, max_length=255)
+    listing_status: Optional[str] = Field(default=None, max_length=50)
+    image_url: Optional[str] = Field(default=None, max_length=500)
+    rental_id: Optional[str] = Field(default=None, max_length=20)
 
 class EquipmentListingResponse(EquipmentListingBase):
     listing_id: int
@@ -299,9 +305,15 @@ class EquipmentListingResponse(EquipmentListingBase):
 # 2. Rental Records Schemas
 class RentalRecordCreate(BaseModel):
     listing_id: int
-    quantity_rented: int = 1
+    quantity_rented: int = Field(default=1, ge=1)
     rental_start_date: date
     rental_end_date: date
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        if self.rental_start_date >= self.rental_end_date:
+            raise ValueError("rental_start_date must be strictly before rental_end_date.")
+        return self
 
 class RentalRecordUpdateStatus(BaseModel):
     rental_status: str  # approved, rejected, active, completed, cancelled
@@ -349,9 +361,15 @@ class RentalPaymentResponse(BaseModel):
 # 4. Rental Queue Schemas
 class RentalQueueCreate(BaseModel):
     listing_id: int
-    requested_quantity: int = 1
+    requested_quantity: int = Field(default=1, ge=1)
     requested_start_date: date
     requested_end_date: date
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        if self.requested_start_date >= self.requested_end_date:
+            raise ValueError("requested_start_date must be strictly before requested_end_date.")
+        return self
 
 class RentalQueueResponse(BaseModel):
     queue_id: int
