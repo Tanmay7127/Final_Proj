@@ -1,6 +1,5 @@
-import time
 from typing import List
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 from backend.database import get_db
 from backend.models import Order, OrderItem, CartItem, Product, User, UserRole, OrderStatus
@@ -17,6 +16,26 @@ from backend.auth import get_current_user, require_roles
 from backend.routers.products import format_product_response
 
 router = APIRouter(prefix="/api", tags=["Cart & Orders"])
+
+ALLOWED_ORDER_TRANSITIONS = {
+    OrderStatus.PLACED: {OrderStatus.CONFIRMED, OrderStatus.CANCELLED},
+    OrderStatus.CONFIRMED: {OrderStatus.SHIPPED, OrderStatus.CANCELLED},
+    OrderStatus.SHIPPED: {OrderStatus.DELIVERED},
+    OrderStatus.DELIVERED: set(),
+    OrderStatus.CANCELLED: set(),
+}
+
+
+def _availability_for_stock(stock: int) -> str:
+    if stock <= 0:
+        return "OUT_OF_STOCK"
+    if stock <= 15:
+        return "LOW_STOCK"
+    return "IN_STOCK"
+
+
+def _vendor_owns_item_in_order(order: Order, vendor_id: int) -> bool:
+    return any(oi.product is not None and oi.product.vendor_id == vendor_id for oi in order.items)
 
 def format_cart_item(item: CartItem) -> CartItemResponse:
     return CartItemResponse(
@@ -105,7 +124,7 @@ def update_cart_item(
         db.query(CartItem)
         .filter(
             CartItem.farmer_id == current_user.id,
-            (CartItem.id == id) | (CartItem.product_id == id),
+            CartItem.id == id,
         )
         .first()
     )
@@ -115,7 +134,7 @@ def update_cart_item(
     if item_update.quantity <= 0:
         db.delete(item)
         db.commit()
-        raise HTTPException(status_code=204, detail="Item removed")
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     if item.product and item_update.quantity > item.product.stock:
         raise HTTPException(status_code=400, detail="Requested quantity exceeds available stock")
@@ -154,46 +173,105 @@ def create_order(
     db: Session = Depends(get_db),
 ):
     cart_items = db.query(CartItem).filter(CartItem.farmer_id == current_user.id).all()
-    if not cart_items and not order_in.items:
-        raise HTTPException(status_code=400, detail="Cannot checkout with empty cart.")
 
-    # Create Order
-    db_order = Order(
-        farmer_id=current_user.id,
-        total_amount=total_amount,
-        status=OrderStatus.PLACED,
-        delivery_address=order_in.delivery_address or current_user.location or "Registered Farm Address",
-        razorpay_order_id=rzp_order_id,
-        razorpay_payment_id=order_in.razorpay_payment_id,
-    )
-    db.add(db_order)
-    db.flush()
+    if order_in.items is not None:
+        if len(order_in.items) == 0:
+            raise HTTPException(status_code=400, detail="Cannot checkout with empty cart.")
+        requested_items = [(item.product_id, item.quantity) for item in order_in.items]
+    else:
+        if not cart_items:
+            raise HTTPException(status_code=400, detail="Cannot checkout with empty cart.")
+        requested_items = [(item.product_id, item.quantity) for item in cart_items]
 
-    # Deduct stock and create OrderItems
-    for product, qty, price in order_items:
-        product.stock -= qty
-        product.availability_status = (
-            "OUT_OF_STOCK" if product.stock <= 0 else "LOW_STOCK" if product.stock <= 15 else "IN_STOCK"
+    # Aggregate quantities per product_id and validate positive quantities
+    qty_by_product: dict[int, int] = {}
+    for product_id, qty in requested_items:
+        if qty is None or qty <= 0:
+            raise HTTPException(status_code=400, detail="Item quantity must be positive.")
+        qty_by_product[product_id] = qty_by_product.get(product_id, 0) + qty
+
+    try:
+        # Lock product rows in deterministic order to prevent concurrent overselling / deadlocks
+        product_ids = sorted(qty_by_product.keys())
+        locked_products = (
+            db.query(Product)
+            .filter(Product.id.in_(product_ids))
+            .order_by(Product.id.asc())
+            .with_for_update()
+            .all()
         )
-        db.add(product)
-        oi = OrderItem(
-            order_id=db_order.id,
-            product_id=product.id,
-            quantity=qty,
-            price_at_purchase=price,
+        products_map = {p.id: p for p in locked_products}
+
+        order_items_data = []
+        total_amount = 0.0
+
+        for pid in product_ids:
+            product = products_map.get(pid)
+            if not product:
+                raise HTTPException(status_code=404, detail=f"Product {pid} not found.")
+            qty = qty_by_product[pid]
+            if product.stock < qty:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Insufficient stock for '{product.name}'. Available: {product.stock}, requested: {qty}.",
+                )
+            unit_price = float(product.price)
+            total_amount += unit_price * qty
+            order_items_data.append((product, qty, unit_price))
+
+        total_amount = round(total_amount, 2)
+
+        db_order = Order(
+            farmer_id=current_user.id,
+            total_amount=total_amount,
+            status=OrderStatus.PLACED,
+            delivery_address=order_in.delivery_address or current_user.location or "Registered Farm Address",
+            razorpay_order_id=None,
+            razorpay_payment_id=None,
         )
-        db.add(oi)
+        db.add(db_order)
+        db.flush()
 
-    # Empty user's cart in database
-    for item in cart_items:
-        db.delete(item)
+        for product, qty, price in order_items_data:
+            updated_rows = (
+                db.query(Product)
+                .filter(Product.id == product.id, Product.stock >= qty)
+                .update(
+                    {
+                        Product.stock: Product.stock - qty,
+                        Product.availability_status: _availability_for_stock(product.stock - qty),
+                    },
+                    synchronize_session=False,
+                )
+            )
+            if updated_rows == 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Insufficient stock for '{product.name}'.",
+                )
+            oi = OrderItem(
+                order_id=db_order.id,
+                product_id=product.id,
+                quantity=qty,
+                price_at_purchase=price,
+            )
+            db.add(oi)
 
-    db.commit()
-    db.refresh(db_order)
+        # Clear user's cart
+        for item in cart_items:
+            db.delete(item)
 
-    resp = OrderResponse.model_validate(db_order)
-    resp.farmer_name = current_user.name
-    return resp
+        db.commit()
+        db.refresh(db_order)
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise
+
+    return format_order_response(db_order)
+
 
 @router.get("/orders/my", response_model=List[OrderResponse])
 def get_my_orders(
@@ -220,13 +298,8 @@ def get_my_orders(
             .all()
         )
 
-    results = []
-    for o in orders:
-        resp = OrderResponse.model_validate(o)
-        if o.farmer:
-            resp.farmer_name = o.farmer.name
-        results.append(resp)
-    return results
+    return [format_order_response(o) for o in orders]
+
 
 @router.get("/orders/{id}", response_model=OrderResponse)
 def get_order_by_id(
@@ -237,10 +310,16 @@ def get_order_by_id(
     order = db.query(Order).filter(Order.id == id).first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
-    resp = OrderResponse.model_validate(order)
-    if order.farmer:
-        resp.farmer_name = order.farmer.name
-    return resp
+
+    is_farmer = order.farmer_id == current_user.id
+    is_admin = current_user.role == UserRole.ADMIN
+    is_order_vendor = current_user.role == UserRole.VENDOR and _vendor_owns_item_in_order(order, current_user.id)
+
+    if not (is_farmer or is_admin or is_order_vendor):
+        raise HTTPException(status_code=403, detail="Not authorized to view this order")
+
+    return format_order_response(order)
+
 
 @router.put("/orders/{id}/status", response_model=OrderResponse)
 def update_order_status(
@@ -252,10 +331,36 @@ def update_order_status(
     order = db.query(Order).filter(Order.id == id).first()
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
-    order.status = status_update.status
+
+    if current_user.role == UserRole.VENDOR and not _vendor_owns_item_in_order(order, current_user.id):
+        raise HTTPException(status_code=403, detail="Not authorized to update this order")
+
+    new_status = status_update.status
+    allowed = ALLOWED_ORDER_TRANSITIONS.get(order.status, set())
+    if new_status not in allowed:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid status transition from {order.status.value} to {new_status.value}.",
+        )
+
+    if new_status == OrderStatus.CANCELLED:
+        product_ids = sorted({oi.product_id for oi in order.items})
+        if product_ids:
+            locked_products = (
+                db.query(Product)
+                .filter(Product.id.in_(product_ids))
+                .order_by(Product.id.asc())
+                .with_for_update()
+                .all()
+            )
+            products_map = {p.id: p for p in locked_products}
+            for oi in order.items:
+                product = products_map.get(oi.product_id)
+                if product:
+                    product.stock += oi.quantity
+                    product.availability_status = _availability_for_stock(product.stock)
+
+    order.status = new_status
     db.commit()
     db.refresh(order)
-    resp = OrderResponse.model_validate(order)
-    if order.farmer:
-        resp.farmer_name = order.farmer.name
-    return resp
+    return format_order_response(order)
