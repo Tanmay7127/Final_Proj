@@ -9,6 +9,8 @@ from backend.models import Order, OrderStatus, Notification, UserRole
 from backend.schemas import PaymentVerifyRequest
 from backend.auth import get_current_user
 from backend.config import settings
+from backend.locking import lock_row
+from backend.gateway import verify_gateway_payment
 
 logger = logging.getLogger("krishisetu.payments")
 router = APIRouter(prefix="/api/payments", tags=["Razorpay Payments"])
@@ -27,7 +29,7 @@ def create_razorpay_order(
     """
     Creates a Razorpay Order from a persisted Order's server-computed total_amount.
     """
-    order = db.query(Order).filter(Order.id == payload.order_id).first()
+    order = lock_row(db, Order, Order.id, payload.order_id)
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
@@ -40,6 +42,9 @@ def create_razorpay_order(
     amount_in_paise = int(round(float(order.total_amount) * 100))
     if amount_in_paise <= 0:
         raise HTTPException(status_code=400, detail="Order total amount must be positive")
+
+    if order.razorpay_order_id:
+        return {"id": order.razorpay_order_id, "amount": amount_in_paise, "currency": "INR", "key_id": settings.RAZORPAY_KEY_ID or ("demo_key" if settings.DEMO_MODE else "")}
 
     try:
         if not settings.RAZORPAY_KEY_ID or not settings.RAZORPAY_KEY_SECRET:
@@ -67,7 +72,7 @@ def create_razorpay_order(
             "key_id": settings.RAZORPAY_KEY_ID,
         }
     except Exception as exc:
-        if settings.DEMO_MODE:
+        if settings.DEMO_MODE and not settings.RAZORPAY_KEY_ID:
             sim_id = f"order_demo_{order.id}"
             order.razorpay_order_id = sim_id
             db.commit()
@@ -93,7 +98,7 @@ def verify_payment(
     """
     Verifies Razorpay HMAC-SHA256 signature and marks order as CONFIRMED.
     """
-    order = db.query(Order).filter(Order.id == verify_in.order_id).first()
+    order = lock_row(db, Order, Order.id, verify_in.order_id)
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
@@ -106,8 +111,11 @@ def verify_payment(
             detail="Payment verification failed: Razorpay order ID mismatch.",
         )
 
+    verify_gateway_payment(order.razorpay_order_id, verify_in.razorpay_payment_id,
+                           verify_in.razorpay_signature, int(round(order.total_amount * 100)))
+
     # Idempotency check
-    if order.status == OrderStatus.CONFIRMED:
+    if order.status in (OrderStatus.CONFIRMED, OrderStatus.SHIPPED, OrderStatus.DELIVERED):
         if order.razorpay_payment_id == verify_in.razorpay_payment_id:
             return {
                 "status": "success",
@@ -120,24 +128,6 @@ def verify_payment(
 
     if order.status != OrderStatus.PLACED:
         raise HTTPException(status_code=400, detail="Order cannot be verified in its current status.")
-
-    is_demo_sim = settings.DEMO_MODE and verify_in.razorpay_payment_id.startswith("pay_demo_")
-    if not is_demo_sim:
-        if not settings.RAZORPAY_KEY_SECRET:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="Payment gateway secret is not configured.",
-            )
-        generated_signature = hmac.new(
-            key=settings.RAZORPAY_KEY_SECRET.encode(),
-            msg=f"{verify_in.razorpay_order_id}|{verify_in.razorpay_payment_id}".encode(),
-            digestmod=hashlib.sha256,
-        ).hexdigest()
-        if not hmac.compare_digest(generated_signature, verify_in.razorpay_signature):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Payment verification failed: Invalid cryptographic payment signature.",
-            )
 
     order.status = OrderStatus.CONFIRMED
     order.razorpay_payment_id = verify_in.razorpay_payment_id

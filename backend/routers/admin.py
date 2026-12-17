@@ -25,7 +25,7 @@ def get_admin_stats(
     total_orders = db.query(Order).count()
     total_bookings = db.query(BookingRequest).count()
 
-    revenue_query = db.query(func.sum(Order.total_amount)).filter(Order.status != OrderStatus.CANCELLED).scalar()
+    revenue_query = db.query(func.sum(Order.total_amount)).filter(Order.razorpay_payment_id.is_not(None), Order.status != OrderStatus.CANCELLED).scalar()
     total_revenue = float(revenue_query or 0.0)
 
     return {

@@ -4,7 +4,6 @@ import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
 import { Button } from '../components/common/Button';
-import { RazorpayCheckoutModal } from '../components/common/RazorpayCheckoutModal';
 import { EmptyState } from '../components/common/EmptyState';
 import {
   ShoppingCart,
@@ -18,21 +17,13 @@ import {
 } from 'lucide-react';
 
 export const Cart: React.FC = () => {
-  const { cart, updateQuantity, removeFromCart, clearCart, totalAmount, itemCount } = useCart();
+  const { cart, updateQuantity, removeFromCart, refreshCart, totalAmount, itemCount } = useCart();
   const { user } = useAuth();
   const navigate = useNavigate();
 
   const [deliveryAddress, setDeliveryAddress] = useState(user?.location || 'Plot #42, Nashik Agro Hub');
   const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  // Razorpay Checkout Modal State
-  const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
-  const [paymentDetails, setPaymentDetails] = useState<{
-    orderId: number;
-    razorpayOrderId: string;
-    amount: number;
-  } | null>(null);
 
   if (cart.length === 0) {
     return (
@@ -66,58 +57,14 @@ export const Cart: React.FC = () => {
       // 1. Create order on backend (server computes prices and total_amount)
       const order = await api.createOrder({
         delivery_address: deliveryAddress,
-        items: cart.map((c) => ({
-          product_id: c.product?.id || c.product_id,
-          quantity: c.quantity,
-        })),
       });
 
-      // 2. Create Razorpay order bound to order.id
-      const rzpOrder = await api.createRazorpayOrder(order.id);
-      const rzpId = rzpOrder?.id;
-
-      // 3. Open Razorpay gateway
-      setPaymentDetails({
-        orderId: order.id,
-        razorpayOrderId: rzpId,
-        amount: order.total_amount || totalAmount,
-      });
-      setIsPaymentModalOpen(true);
+      // Persist once, then open the order detail to pay or retry.
+      await refreshCart();
+      navigate(`/orders/${order.id}`);
+      return;
     } catch (err: any) {
       setError(err.response?.data?.detail || err.message || 'Failed to initialize checkout.');
-    } finally {
-      setIsProcessing(false);
-    }
-  };
-
-  const handlePaymentSuccess = async (data: {
-    razorpay_order_id: string;
-    razorpay_payment_id: string;
-    razorpay_signature: string;
-  }) => {
-    if (!paymentDetails) return;
-    const targetOrderId = paymentDetails.orderId;
-
-    try {
-      setIsProcessing(true);
-      // Verify payment signature on backend (or mock fallback)
-      await api.verifyPayment({
-        order_id: targetOrderId,
-        razorpay_order_id: data.razorpay_order_id,
-        razorpay_payment_id: data.razorpay_payment_id,
-        razorpay_signature: data.razorpay_signature,
-      });
-
-      // Clear local cart & redirect to order detail
-      try {
-        await clearCart();
-      } catch (cErr) {
-        console.warn('Cart clear non-fatal error:', cErr);
-      }
-      setIsPaymentModalOpen(false);
-      navigate(`/orders/${targetOrderId}`);
-    } catch (err: any) {
-      setError('Payment verification failed: ' + (err.message || 'Unknown error'));
     } finally {
       setIsProcessing(false);
     }
@@ -274,7 +221,7 @@ export const Cart: React.FC = () => {
 
             <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 text-[11px] text-slate-600 flex items-center gap-2">
               <CreditCard className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>Razorpay Test Mode with automatic mock signature verification.</span>
+              <span>Payment is completed securely from your order details.</span>
             </div>
 
             <Button
@@ -285,7 +232,7 @@ export const Cart: React.FC = () => {
               onClick={handleInitiateCheckout}
               leftIcon={<CreditCard className="w-5 h-5" />}
             >
-              Pay ₹{totalAmount.toLocaleString('en-IN')} with Razorpay
+              Place order · ₹{totalAmount.toLocaleString('en-IN')}
             </Button>
 
             <div className="text-center">
@@ -298,15 +245,7 @@ export const Cart: React.FC = () => {
       </div>
 
       {/* Razorpay Test Modal */}
-      {isPaymentModalOpen && paymentDetails && (
-        <RazorpayCheckoutModal
-          isOpen={isPaymentModalOpen}
-          amount={paymentDetails.amount}
-          orderId={paymentDetails.razorpayOrderId}
-          onSuccess={handlePaymentSuccess}
-          onClose={() => setIsPaymentModalOpen(false)}
-        />
-      )}
+
     </div>
   );
 };

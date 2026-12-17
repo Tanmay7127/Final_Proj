@@ -19,17 +19,14 @@ interface AuthContextType {
     location: string;
   }) => Promise<void>;
   logout: () => void;
-  quickSwitchUser: (role: 'FARMER_OWNER' | 'FARMER' | 'VENDOR' | 'ADMIN') => Promise<void>;
+  refreshUser: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-const IS_DEMO_MODE =
-  String((import.meta as any).env?.VITE_DEMO_MODE || 'false').toLowerCase() === 'true';
-
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
-  const [token, setToken] = useState<string | null>(localStorage.getItem('krishi_token'));
+  const [token, setToken] = useState<string | null>(sessionStorage.getItem('krishi_token'));
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isBackendConnected, setIsBackendConnected] = useState<boolean>(false);
 
@@ -40,43 +37,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const healthy = await api.checkBackendHealth();
       setIsBackendConnected(healthy);
 
-      const savedToken = localStorage.getItem('krishi_token');
-      const savedUser = localStorage.getItem('krishi_user');
-
-      if (healthy) {
-        if (savedToken && !savedToken.startsWith('mock-')) {
-          try {
-            setToken(savedToken);
-            const me = await api.getMe();
-            setUser(me);
-            localStorage.setItem('krishi_user', JSON.stringify(me));
-          } catch {
-            localStorage.removeItem('krishi_token');
-            localStorage.removeItem('krishi_user');
-            setUser(null);
-            setToken(null);
-          }
-        } else {
-          // If no token, user is unauthenticated
-          setUser(null);
-          setToken(null);
+      const savedToken = sessionStorage.getItem('krishi_token');
+      try {
+        if (savedToken) {
+          setUser(await api.getMe());
+          setToken(savedToken);
         }
-      } else {
-        if (savedToken && savedUser) {
-          try {
-            setUser(JSON.parse(savedUser));
-            setToken(savedToken);
-          } catch {
-            localStorage.removeItem('krishi_token');
-            localStorage.removeItem('krishi_user');
-            setUser(null);
-            setToken(null);
-          }
-        } else {
-          setUser(null);
-          setToken(null);
-        }
+      } catch {
+        sessionStorage.removeItem('krishi_token');
+        setUser(null);
+        setToken(null);
       }
+      // Remove obsolete persisted demo sessions and personal data.
+      localStorage.removeItem('krishi_token');
+      localStorage.removeItem('krishi_user');
       setIsLoading(false);
     };
 
@@ -89,8 +63,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const response = await api.login(email, password);
       setToken(response.access_token);
       setUser(response.user);
-      localStorage.setItem('krishi_token', response.access_token);
-      localStorage.setItem('krishi_user', JSON.stringify(response.user));
+      sessionStorage.setItem('krishi_token', response.access_token);
+
     } finally {
       setIsLoading(false);
     }
@@ -110,33 +84,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const response = await api.register(data);
       setToken(response.access_token);
       setUser(response.user);
-      localStorage.setItem('krishi_token', response.access_token);
-      localStorage.setItem('krishi_user', JSON.stringify(response.user));
+      sessionStorage.setItem('krishi_token', response.access_token);
+
     } finally {
       setIsLoading(false);
     }
   };
 
   const logout = () => {
-    localStorage.removeItem('krishi_token');
-    localStorage.removeItem('krishi_user');
+    sessionStorage.removeItem('krishi_token');
+    sessionStorage.removeItem('krishi_user');
     setUser(null);
     setToken(null);
-  };
-
-  const quickSwitchUser = async (role: 'FARMER_OWNER' | 'FARMER' | 'VENDOR' | 'ADMIN') => {
-    if (!IS_DEMO_MODE) {
-      throw new Error('Quick switch is only available when VITE_DEMO_MODE is enabled.');
-    }
-    const creds: Record<string, { email: string; pass: string }> = {
-      FARMER_OWNER: { email: 'farmer@krishisetu.com', pass: 'farmer123' },
-      FARMER: { email: 'farmer2@krishisetu.com', pass: 'farmer123' },
-      VENDOR: { email: 'vendor@krishisetu.com', pass: 'vendor123' },
-      ADMIN: { email: 'admin@krishisetu.com', pass: 'admin123' },
-    };
-    const target = creds[role];
-    if (!target) throw new Error('Unknown demo role');
-    await login(target.email, target.pass);
   };
 
   return (
@@ -150,7 +109,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         login,
         register,
         logout,
-        quickSwitchUser,
+        refreshUser: async () => setUser(await api.getMe()),
       }}
     >
       {children}

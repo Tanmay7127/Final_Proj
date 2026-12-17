@@ -1,3 +1,6 @@
+# Archived diagnostic; use the isolated backend/tests suite instead.
+raise SystemExit("Archived diagnostic disabled. Run python -m pytest from the repository root.")
+
 import sys
 import json
 sys.path.insert(0, r"c:\Users\DELL\Documents\Rohit\krishisetu")

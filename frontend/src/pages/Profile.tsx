@@ -16,13 +16,14 @@ import {
 } from 'lucide-react';
 
 export const Profile: React.FC = () => {
-  const { user, login } = useAuth();
+  const { user, refreshUser } = useAuth();
 
   const [name, setName] = useState(user?.name || '');
   const [phone, setPhone] = useState(user?.phone || '');
   const [location, setLocation] = useState(user?.location || '');
   const [isOwner, setIsOwner] = useState(user?.is_equipment_owner || false);
   const [newPassword, setNewPassword] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -53,8 +54,8 @@ export const Profile: React.FC = () => {
       setErrorMsg('District / location cannot be left blank.');
       return;
     }
-    if (newPassword.trim() && newPassword.trim().length < 6) {
-      setErrorMsg('New password must be at least 6 characters long.');
+    if (newPassword.trim() && newPassword.trim().length < 8) {
+      setErrorMsg('New password must be at least 8 characters long.');
       return;
     }
 
@@ -67,11 +68,14 @@ export const Profile: React.FC = () => {
         is_equipment_owner: isOwner,
       };
       if (newPassword.trim()) {
+        if (!currentPassword) throw new Error("Current password is required.");
         payload.password = newPassword.trim();
+        payload.current_password = currentPassword;
       }
 
       const updated = await api.updateProfile(payload);
-      localStorage.setItem('krishi_user', JSON.stringify(updated));
+      await refreshUser();
+      setCurrentPassword('');
       setSuccessMsg('Profile updated successfully!');
       setNewPassword('');
     } catch (err: any) {
@@ -232,6 +236,7 @@ export const Profile: React.FC = () => {
             </label>
             <div className="relative max-w-sm">
               <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input type="password" autoComplete="current-password" placeholder="Current password (required to change)" value={currentPassword} onChange={e => setCurrentPassword(e.target.value)} className="w-full mb-2 border rounded-xl p-3" />
               <input
                 type="password"
                 placeholder="Leave blank to keep current password"

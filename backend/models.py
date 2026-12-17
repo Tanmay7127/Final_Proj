@@ -221,7 +221,7 @@ class BookingRequest(Base):
 class EquipmentListing(Base):
     __tablename__ = "equipment_listings"
 
-    listing_id = Column(BigInteger, primary_key=True, index=True, autoincrement=True)
+    listing_id = Column(BigInteger().with_variant(Integer(), "sqlite"), primary_key=True, index=True, autoincrement=True)
     owner_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     equipment_name = Column(String(255), nullable=False, index=True)
     category = Column(String(100), nullable=False, index=True)
@@ -252,14 +252,16 @@ class EquipmentListing(Base):
 class RentalRecord(Base):
     __tablename__ = "rental_records"
 
-    rental_id = Column(BigInteger, primary_key=True, index=True, autoincrement=True)
-    listing_id = Column(BigInteger, ForeignKey("equipment_listings.listing_id"), nullable=False, index=True)
+    rental_id = Column(BigInteger().with_variant(Integer(), "sqlite"), primary_key=True, index=True, autoincrement=True)
+    listing_id = Column(BigInteger().with_variant(Integer(), "sqlite"), ForeignKey("equipment_listings.listing_id"), nullable=False, index=True)
     farmer_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     quantity_rented = Column(Integer, nullable=False, default=1)
     rental_start_date = Column(Date, nullable=False)
     rental_end_date = Column(Date, nullable=False)
     rental_status = Column(String(50), nullable=False, default="pending", index=True)
     total_amount = Column(Numeric(10, 2), nullable=False)
+    razorpay_order_id = Column(String(255), nullable=True)
+    razorpay_amount = Column(Integer, nullable=True)
     created_at = Column(DateTime, default=utcnow)
     updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
 
@@ -289,8 +291,8 @@ class RentalRecord(Base):
 class RentalPayment(Base):
     __tablename__ = "rental_payments"
 
-    payment_id = Column(BigInteger, primary_key=True, index=True, autoincrement=True)
-    rental_id = Column(BigInteger, ForeignKey("rental_records.rental_id"), nullable=False, index=True)
+    payment_id = Column(BigInteger().with_variant(Integer(), "sqlite"), primary_key=True, index=True, autoincrement=True)
+    rental_id = Column(BigInteger().with_variant(Integer(), "sqlite"), ForeignKey("rental_records.rental_id"), nullable=False, index=True)
     amount = Column(Numeric(10, 2), nullable=False)
     payment_method = Column(String(50), default="CASH")
     payment_status = Column(String(50), nullable=False, default="pending", index=True)
@@ -304,8 +306,8 @@ class RentalPayment(Base):
 class RentalQueue(Base):
     __tablename__ = "rental_queue"
 
-    queue_id = Column(BigInteger, primary_key=True, index=True, autoincrement=True)
-    listing_id = Column(BigInteger, ForeignKey("equipment_listings.listing_id"), nullable=False, index=True)
+    queue_id = Column(BigInteger().with_variant(Integer(), "sqlite"), primary_key=True, index=True, autoincrement=True)
+    listing_id = Column(BigInteger().with_variant(Integer(), "sqlite"), ForeignKey("equipment_listings.listing_id"), nullable=False, index=True)
     farmer_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     requested_quantity = Column(Integer, nullable=False, default=1)
     requested_start_date = Column(Date, nullable=False)

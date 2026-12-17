@@ -4,104 +4,74 @@ from typing import Optional
 from apscheduler.schedulers.background import BackgroundScheduler
 from sqlalchemy.orm import Session
 from backend.database import SessionLocal
-from backend.models import BookingRequest, BookingStatus
+from backend.models import BookingRequest, BookingStatus, Equipment
+from backend.locking import lock_row
 from backend.config import settings
 
 logger = logging.getLogger("krishisetu.scheduler")
 
 
-def promote_next_in_queue(
-    db: Session,
-    booking: BookingRequest,
-    now: Optional[datetime] = None,
-) -> Optional[BookingRequest]:
-    """
-    Promote the earliest eligible QUEUED booking overlapping `booking`'s window
-    to CONFIRMATION_PENDING with a fresh deadline, and renumber remaining
-    QUEUED bookings 1..n.
-    """
+def _queue(db, equipment_id):
+    return (db.query(BookingRequest)
+            .filter(BookingRequest.equipment_id == equipment_id, BookingRequest.status == BookingStatus.QUEUED)
+            .order_by(BookingRequest.created_at, BookingRequest.id).all())
+
+
+def renumber_queue(db, equipment_id):
+    db.flush()
+    for position, entry in enumerate(_queue(db, equipment_id), 1):
+        entry.queue_position = position
+
+
+def promote_next_in_queue(db, booking, now=None):
+    """Promote all eligible non-overlapping requests in chronological order."""
     now = now or datetime.now(timezone.utc)
-    queued_list = (
-        db.query(BookingRequest)
-        .filter(
-            BookingRequest.equipment_id == booking.equipment_id,
-            BookingRequest.status == BookingStatus.QUEUED,
-            BookingRequest.start_date < booking.end_date,
-            BookingRequest.end_date > booking.start_date,
-        )
-        .order_by(
-            BookingRequest.queue_position.asc(),
-            BookingRequest.created_at.asc(),
-            BookingRequest.id.asc(),
-        )
-        .all()
-    )
-
-    promoted: Optional[BookingRequest] = None
-    remaining: list[BookingRequest] = []
-
-    for candidate in queued_list:
-        if promoted is None:
-            has_active_overlap = (
-                db.query(BookingRequest)
-                .filter(
-                    BookingRequest.equipment_id == candidate.equipment_id,
-                    BookingRequest.id != booking.id,
-                    BookingRequest.id != candidate.id,
-                    BookingRequest.status.in_(
-                        [BookingStatus.CONFIRMATION_PENDING, BookingStatus.CONFIRMED]
-                    ),
-                    BookingRequest.start_date < candidate.end_date,
-                    BookingRequest.end_date > candidate.start_date,
-                )
-                .first()
-            )
-            if not has_active_overlap:
-                candidate.status = BookingStatus.CONFIRMATION_PENDING
-                candidate.queue_position = None
-                candidate.confirmation_deadline = now + timedelta(
-                    hours=settings.BOOKING_CONFIRMATION_HOURS
-                )
-                promoted = candidate
-                continue
-        remaining.append(candidate)
-
-    for idx, q_item in enumerate(remaining, start=1):
-        q_item.queue_position = idx
-
-    return promoted
+    db.flush()
+    first = None
+    for candidate in _queue(db, booking.equipment_id):
+        active = db.query(BookingRequest).filter(
+            BookingRequest.equipment_id == candidate.equipment_id,
+            BookingRequest.status.in_([BookingStatus.CONFIRMATION_PENDING, BookingStatus.CONFIRMED]),
+            BookingRequest.start_date < candidate.end_date,
+            BookingRequest.end_date > candidate.start_date,
+        ).first()
+        if not active:
+            candidate.status = BookingStatus.CONFIRMATION_PENDING
+            candidate.queue_position = None
+            candidate.confirmation_deadline = now + timedelta(hours=settings.BOOKING_CONFIRMATION_HOURS)
+            db.flush()
+            if first is None:
+                first = candidate
+    renumber_queue(db, booking.equipment_id)
+    return first
 
 
 def process_expired_bookings():
-    """
-    APScheduler Background Task:
-    1. Scans for bookings in CONFIRMATION_PENDING past their confirmation deadline,
-       using FOR UPDATE SKIP LOCKED so multiple workers do not double-process.
-    2. Marks them as EXPIRED.
-    3. Promotes the next eligible QUEUED booking via promote_next_in_queue.
-    """
-    db: Session = SessionLocal()
+    """Acquire equipment locks in stable order, recheck deadlines after locking."""
+    db = SessionLocal()
     now = datetime.now(timezone.utc)
     try:
-        expired_bookings = (
-            db.query(BookingRequest)
-            .filter(
+        equipment_ids = [r[0] for r in db.query(BookingRequest.equipment_id).filter(
+            BookingRequest.status == BookingStatus.CONFIRMATION_PENDING,
+            BookingRequest.confirmation_deadline <= now,
+        ).distinct().order_by(BookingRequest.equipment_id).all()]
+        for equipment_id in equipment_ids:
+            lock_row(db, Equipment, Equipment.id, equipment_id)
+            expired = db.query(BookingRequest).filter(
+                BookingRequest.equipment_id == equipment_id,
                 BookingRequest.status == BookingStatus.CONFIRMATION_PENDING,
-                BookingRequest.confirmation_deadline < now,
-            )
-            .with_for_update(skip_locked=True)
-            .all()
-        )
-
-        for booking in expired_bookings:
-            logger.info("Booking %s expired past deadline: %s", booking.id, booking.confirmation_deadline)
-            booking.status = BookingStatus.EXPIRED
-            booking.queue_position = None
-            promote_next_in_queue(db, booking, now=now)
-
-        db.commit()
-    except Exception as e:
-        logger.error("Error in APScheduler process_expired_bookings: %s", e)
+                BookingRequest.confirmation_deadline <= now,
+            ).populate_existing().all()
+            for booking in expired:
+                booking.status = BookingStatus.EXPIRED
+                booking.queue_position = None
+                booking.confirmation_deadline = None
+            db.flush()
+            if expired:
+                promote_next_in_queue(db, expired[0], now)
+            db.commit()
+    except Exception:
+        logger.exception("Booking expiration failed")
         db.rollback()
     finally:
         db.close()

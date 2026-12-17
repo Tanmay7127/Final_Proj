@@ -86,7 +86,7 @@ export const EquipmentList: React.FC = () => {
           <div>
             <span className="font-semibold text-slate-900 block">First-Come, First-Served (FCFS) Scheduling Policy</span>
             <span className="text-slate-500 text-[11px]">
-              Submitting a booking grants an exclusive 24-hour confirmation window if open, or an exact queue position (#2, #3) if previously requested.
+              Request available machinery for your dates. The owner approves requests; join the waiting queue if stock is unavailable.
             </span>
           </div>
         </div>

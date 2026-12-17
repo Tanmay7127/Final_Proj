@@ -23,7 +23,7 @@ source .venv/bin/activate
 # On Windows:
 .venv\Scripts\activate
 
-pip install -r backend/requirements.txt
+pip install -r backend/requirements-dev.txt
 ```
 
 ### 3. Environment Variables
@@ -43,7 +43,7 @@ alembic -c backend/alembic.ini upgrade head
 ```
 
 ### 5. Seed Demonstration Data (Optional)
-`python -m backend.seed` refuses to run when `DEMO_MODE=false` unless `--force` is passed:
+`python -m backend.seed` runs only with `DEMO_MODE=true` and local SQLite; newly generated demo passwords are printed to the local console:
 ```bash
 DEMO_MODE=true python -m backend.seed
 ```
@@ -57,5 +57,5 @@ uvicorn backend.main:app --reload --port 8000
 
 ### 7. Run Tests
 ```bash
-pytest backend/tests -v
+python -m pytest -v
 ```

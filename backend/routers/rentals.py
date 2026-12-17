@@ -32,6 +32,12 @@ from backend.schemas import (
     OwnerDashboardStatsResponse,
 )
 from backend.auth import get_current_user
+from backend.locking import lock_row
+from backend.config import settings
+from decimal import Decimal
+import uuid
+from pydantic import BaseModel, Field
+from backend.gateway import create_gateway_order, verify_gateway_payment
 
 logger = logging.getLogger(__name__)
 def create_notification(db: Session, user_id: int, title: str, message: str, type: str, link: Optional[str] = None):
@@ -62,17 +68,24 @@ def compute_available_quantity(
     if not listing:
         return 0
 
-    booked = (
-        db.query(func.coalesce(func.sum(RentalRecord.quantity_rented), 0))
-        .filter(
-            RentalRecord.listing_id == listing_id,
-            RentalRecord.rental_status.in_(["approved", "active"]),
-            RentalRecord.rental_start_date <= end_date,
-            RentalRecord.rental_end_date >= start_date,
-        )
-        .scalar()
-    )
-    return max(0, listing.total_quantity - int(booked))
+    if listing.listing_status != "active":
+        return 0
+    events = {}
+    for rental in db.query(RentalRecord).filter(
+        RentalRecord.listing_id == listing_id,
+        RentalRecord.rental_status.in_(["approved", "active"]),
+        RentalRecord.rental_start_date <= end_date,
+        RentalRecord.rental_end_date >= start_date,
+    ).all():
+        first = max(start_date, rental.rental_start_date).toordinal()
+        last = min(end_date, rental.rental_end_date).toordinal() + 1
+        events[first] = events.get(first, 0) + rental.quantity_rented
+        events[last] = events.get(last, 0) - rental.quantity_rented
+    running = peak = 0
+    for point in sorted(events):
+        running += events[point]
+        peak = max(peak, running)
+    return max(0, listing.total_quantity - peak)
 
 
 def process_queue_notifications(db: Session, listing_id: int):
@@ -80,6 +93,7 @@ def process_queue_notifications(db: Session, listing_id: int):
     Checks waiting queue entries for this listing and marks the first eligible
     farmer whose requested dates and quantity fit into the available quantity.
     """
+    db.flush()
     waiting_entries = (
         db.query(RentalQueue)
         .filter(
@@ -106,11 +120,19 @@ def process_queue_notifications(db: Session, listing_id: int):
                 type="QUEUE_NOTIFIED",
                 link="/bookings",
             )
-            db.commit()
+            db.flush()
             logger.info(
                 f"[Queue] Farmer {entry.farmer_id} notified for listing {listing_id}."
             )
             break
+    renumber_rental_queue(db, listing_id)
+
+
+def renumber_rental_queue(db, listing_id):
+    db.flush()
+    entries = db.query(RentalQueue).filter(RentalQueue.listing_id == listing_id, RentalQueue.queue_status == "waiting").order_by(RentalQueue.created_at, RentalQueue.queue_id).all()
+    for i, entry in enumerate(entries, 1):
+        entry.queue_position = i
 
 
 # ====================================================================
@@ -207,8 +229,7 @@ def create_equipment_listing(
     # Auto-generate rental_id (e.g. R015) if not provided
     rental_id = payload.rental_id
     if not rental_id:
-        max_id = db.query(func.max(EquipmentListing.listing_id)).scalar() or 0
-        rental_id = f"R{max_id + 1:03d}"
+        rental_id = "R-" + uuid.uuid4().hex[:16]
 
     new_listing = EquipmentListing(
         owner_id=current_user.id,
@@ -220,10 +241,11 @@ def create_equipment_listing(
         total_quantity=payload.total_quantity,
         location=payload.location or current_user.location,
         listing_status=payload.listing_status or "active",
-        image_url=payload.image_url or "/src/assets/images/mahindra_575_di_tractor_1791501015615.jpg",
+        image_url=payload.image_url or "/assets/images/mahindra_red_tractor_1791501058296.jpg",
         rental_id=rental_id,
     )
     db.add(new_listing)
+    current_user.is_equipment_owner = True
     db.commit()
     db.refresh(new_listing)
 
@@ -241,7 +263,7 @@ def update_equipment_listing(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    item = db.query(EquipmentListing).filter(EquipmentListing.listing_id == listing_id).first()
+    item = lock_row(db, EquipmentListing, EquipmentListing.listing_id, listing_id)
     if not item:
         raise HTTPException(status_code=404, detail="Equipment listing not found.")
 
@@ -251,11 +273,16 @@ def update_equipment_listing(
             detail="Unauthorized: You can only edit your own equipment listings.",
         )
 
+    if payload.total_quantity is not None and payload.total_quantity < item.total_quantity:
+        # Conservatively prevent capacity reductions while approved future reservations exist.
+        if db.query(RentalRecord).filter(RentalRecord.listing_id == listing_id, RentalRecord.rental_status.in_(["approved", "active"]), RentalRecord.rental_end_date >= date.today()).first():
+            raise HTTPException(status_code=409, detail="Cannot reduce quantity while reservations are active.")
     for field, val in payload.model_dump(exclude_unset=True).items():
         if val is not None:
             setattr(item, field, val)
 
     item.updated_at = datetime.now(timezone.utc)
+    process_queue_notifications(db, listing_id)
     db.commit()
     db.refresh(item)
 
@@ -274,7 +301,7 @@ def delete_or_deactivate_listing(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    item = db.query(EquipmentListing).filter(EquipmentListing.listing_id == listing_id).first()
+    item = lock_row(db, EquipmentListing, EquipmentListing.listing_id, listing_id)
     if not item:
         raise HTTPException(status_code=404, detail="Equipment listing not found.")
 
@@ -339,6 +366,22 @@ def get_my_listings(
 # MODULE 2: AVAILABILITY CHECK
 # ====================================================================
 
+@router.get("/listings/{listing_id}/schedule")
+def get_public_schedule(listing_id: int, db: Session = Depends(get_db)):
+    listing = db.query(EquipmentListing).filter(EquipmentListing.listing_id == listing_id).first()
+    if not listing:
+        raise HTTPException(404, "Equipment listing not found.")
+    records = db.query(RentalRecord).filter(
+        RentalRecord.listing_id == listing_id,
+        RentalRecord.rental_status.in_(["approved", "active"]),
+        RentalRecord.rental_end_date >= date.today(),
+    ).order_by(RentalRecord.rental_start_date).all()
+    return [{"id": r.rental_id, "equipment_id": listing_id, "farmer_id": 0,
+             "farmer_name": "Reserved", "start_date": r.rental_start_date,
+             "end_date": r.rental_end_date, "created_at": r.created_at,
+             "status": "CONFIRMED", "queue_position": 0} for r in records]
+
+
 @router.get("/listings/{listing_id}/availability", response_model=AvailabilityCheckResponse)
 def check_availability(
     listing_id: int,
@@ -353,18 +396,8 @@ def check_availability(
     if not listing:
         raise HTTPException(status_code=404, detail="Equipment listing not found.")
 
-    booked = (
-        db.query(func.coalesce(func.sum(RentalRecord.quantity_rented), 0))
-        .filter(
-            RentalRecord.listing_id == listing_id,
-            RentalRecord.rental_status.in_(["approved", "active"]),
-            RentalRecord.rental_start_date <= end_date,
-            RentalRecord.rental_end_date >= start_date,
-        )
-        .scalar()
-    )
-
-    avail = max(0, listing.total_quantity - int(booked))
+    avail = compute_available_quantity(db, listing_id, start_date, end_date)
+    booked = listing.total_quantity - avail
 
     return AvailabilityCheckResponse(
         listing_id=listing_id,
@@ -392,31 +425,16 @@ def request_rental(
     if payload.quantity_rented <= 0:
         raise HTTPException(status_code=400, detail="Quantity rented must be greater than 0.")
 
-    # Row-locking to prevent simultaneous race conditions
-    listing = (
-        db.query(EquipmentListing)
-        .filter(EquipmentListing.listing_id == payload.listing_id)
-        .with_for_update()
-        .first()
-    )
+    listing = lock_row(db, EquipmentListing, EquipmentListing.listing_id, payload.listing_id)
     if not listing:
         raise HTTPException(status_code=404, detail="Equipment listing not found.")
 
     if listing.listing_status != "active":
         raise HTTPException(status_code=400, detail="This equipment listing is currently inactive.")
 
-    # Calculate dynamic availability
-    booked_quantity = (
-        db.query(func.coalesce(func.sum(RentalRecord.quantity_rented), 0))
-        .filter(
-            RentalRecord.listing_id == payload.listing_id,
-            RentalRecord.rental_status.in_(["approved", "active"]),
-            RentalRecord.rental_start_date <= payload.rental_end_date,
-            RentalRecord.rental_end_date >= payload.rental_start_date,
-        )
-        .scalar()
-    )
-    available_qty = max(0, listing.total_quantity - int(booked_quantity))
+    if listing.owner_id == current_user.id:
+        raise HTTPException(status_code=400, detail="You cannot rent your own listing.")
+    available_qty = compute_available_quantity(db, payload.listing_id, payload.rental_start_date, payload.rental_end_date)
 
     if payload.quantity_rented > available_qty:
         raise HTTPException(
@@ -430,7 +448,9 @@ def request_rental(
 
     # Compute duration and total amount
     duration_days = max(1, (payload.rental_end_date - payload.rental_start_date).days + 1)
-    total_amount = round(float(listing.price_per_day) * duration_days * payload.quantity_rented, 2)
+    total_amount = listing.price_per_day * duration_days * payload.quantity_rented
+    if total_amount > Decimal("99999999.99"):
+        raise HTTPException(status_code=400, detail="Rental total exceeds the supported amount.")
 
     new_rental = RentalRecord(
         listing_id=payload.listing_id,
@@ -442,6 +462,8 @@ def request_rental(
         total_amount=total_amount,
     )
     db.add(new_rental)
+    db.query(RentalQueue).filter(RentalQueue.listing_id == payload.listing_id, RentalQueue.farmer_id == current_user.id, RentalQueue.queue_status.in_(["waiting", "notified"]), RentalQueue.requested_start_date == payload.rental_start_date, RentalQueue.requested_end_date == payload.rental_end_date).update({RentalQueue.queue_status: "claimed"}, synchronize_session=False)
+    renumber_rental_queue(db, listing.listing_id)
     create_notification(
         db,
         user_id=listing.owner_id,
@@ -517,7 +539,8 @@ def update_rental_status(
     if not rental:
         raise HTTPException(status_code=404, detail="Rental record not found.")
 
-    listing = db.query(EquipmentListing).filter(EquipmentListing.listing_id == rental.listing_id).first()
+    listing = lock_row(db, EquipmentListing, EquipmentListing.listing_id, rental.listing_id)
+    db.refresh(rental)
     if not listing:
         raise HTTPException(status_code=404, detail="Associated equipment listing not found.")
 
@@ -554,7 +577,6 @@ def update_rental_status(
             )
         # When approving, verify stock has not been exhausted with row-level locking
         if new_status == "approved":
-            db.query(EquipmentListing).filter(EquipmentListing.listing_id == rental.listing_id).with_for_update().first()
             avail = compute_available_quantity(
                 db, rental.listing_id, rental.rental_start_date, rental.rental_end_date
             )
@@ -567,6 +589,8 @@ def update_rental_status(
         if not is_farmer and not is_owner and not is_admin:
             raise HTTPException(status_code=403, detail="Unauthorized to cancel this rental.")
 
+    if new_status == "cancelled" and rental.razorpay_order_id:
+        raise HTTPException(409, "Reconcile the online payment before cancelling this rental.")
     rental.rental_status = new_status
     rental.updated_at = datetime.now(timezone.utc)
 
@@ -618,12 +642,10 @@ def update_rental_status(
             link="/bookings",
         )
 
-    db.commit()
-    db.refresh(rental)
-
-    # If completed or cancelled, trigger queue processing for waiting farmers
     if new_status in ["completed", "cancelled", "rejected"]:
         process_queue_notifications(db, rental.listing_id)
+    db.commit()
+    db.refresh(rental)
 
     resp = RentalRecordResponse.model_validate(rental)
     resp.farmer_name = rental.farmer.name if rental.farmer else "Farmer"
@@ -643,7 +665,7 @@ def record_rental_payment(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    rental = db.query(RentalRecord).filter(RentalRecord.rental_id == payload.rental_id).first()
+    rental = lock_row(db, RentalRecord, RentalRecord.rental_id, payload.rental_id)
     if not rental:
         raise HTTPException(status_code=404, detail="Rental record not found.")
 
@@ -666,11 +688,24 @@ def record_rental_payment(
             detail=f"Payment amount ({payload.amount}) exceeds total rental amount ({rental.total_amount}).",
         )
 
+    if rental.rental_status not in {"approved", "active", "completed"}:
+        raise HTTPException(status_code=400, detail="Rental must be approved before recording payment.")
+    if payload.payment_method.upper() not in {"CASH", "CASH_ON_DELIVERY"}:
+        raise HTTPException(status_code=400, detail="Online payment must use the verified gateway endpoint.")
+    if not listing or (current_user.id != listing.owner_id and current_user.role != UserRole.ADMIN):
+        raise HTTPException(status_code=403, detail="Only the owner can confirm receipt of cash.")
+    if rental.razorpay_order_id:
+        raise HTTPException(409, "An online payment session exists; reconcile it before confirming cash.")
+    paid = db.query(func.coalesce(func.sum(RentalPayment.amount), 0)).filter(
+        RentalPayment.rental_id == rental.rental_id, RentalPayment.payment_status == "successful"
+    ).scalar()
+    if Decimal(str(payload.amount)) > rental.total_amount - paid:
+        raise HTTPException(status_code=400, detail="Payment exceeds outstanding balance.")
     status_val = (payload.payment_status or "successful").lower()
     if status_val not in {"successful", "failed", "pending"}:
         raise HTTPException(status_code=400, detail="Payment status must be 'successful', 'failed', or 'pending'.")
 
-    tx_ref = payload.transaction_reference or f"TXN-RENT-{payload.rental_id}-{int(datetime.now(timezone.utc).timestamp())}"
+    tx_ref = payload.transaction_reference or f"TXN-RENT-{payload.rental_id}-{uuid.uuid4().hex}"
 
     # Duplicate transaction reference prevention
     existing_txn = db.query(RentalPayment).filter(RentalPayment.transaction_reference == tx_ref).first()
@@ -725,6 +760,71 @@ def record_rental_payment(
     return RentalPaymentResponse.model_validate(new_payment)
 
 
+class RentalGatewayVerify(BaseModel):
+    razorpay_order_id: str = Field(min_length=1, max_length=255)
+    razorpay_payment_id: str = Field(min_length=1, max_length=255)
+    razorpay_signature: str = Field(min_length=1, max_length=255)
+
+
+def _outstanding(db, rental):
+    paid = db.query(func.coalesce(func.sum(RentalPayment.amount), 0)).filter(
+        RentalPayment.rental_id == rental.rental_id,
+        RentalPayment.payment_status == "successful",
+    ).scalar()
+    return max(Decimal("0"), rental.total_amount - paid)
+
+
+@router.post("/records/{rental_id}/payment-order")
+def create_rental_gateway_order(rental_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rental = lock_row(db, RentalRecord, RentalRecord.rental_id, rental_id)
+    if not rental:
+        raise HTTPException(404, "Rental not found.")
+    if rental.farmer_id != current_user.id:
+        raise HTTPException(403, "Only the renter may initiate online payment.")
+    if rental.rental_status not in {"approved", "active", "completed"}:
+        raise HTTPException(400, "Rental is not payable.")
+    amount = int(_outstanding(db, rental) * 100)
+    if amount <= 0:
+        raise HTTPException(400, "Rental is already paid.")
+    if not rental.razorpay_order_id:
+        gateway_order = create_gateway_order(amount, f"rental-{rental_id}")
+        rental.razorpay_order_id = gateway_order["id"]
+        rental.razorpay_amount = amount
+        db.commit()
+    return {"id": rental.razorpay_order_id, "amount": rental.razorpay_amount,
+            "currency": "INR", "key_id": settings.RAZORPAY_KEY_ID or "demo_key"}
+
+
+@router.post("/records/{rental_id}/verify-payment", response_model=RentalPaymentResponse)
+def verify_rental_gateway_payment(rental_id: int, payload: RentalGatewayVerify,
+                                  current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rental = lock_row(db, RentalRecord, RentalRecord.rental_id, rental_id)
+    if not rental:
+        raise HTTPException(404, "Rental not found.")
+    if rental.farmer_id != current_user.id:
+        raise HTTPException(403, "Not authorized to verify payment.")
+    if not rental.razorpay_order_id or rental.razorpay_order_id != payload.razorpay_order_id:
+        raise HTTPException(400, "Payment order does not match this rental.")
+    verify_gateway_payment(payload.razorpay_order_id, payload.razorpay_payment_id,
+                           payload.razorpay_signature, rental.razorpay_amount)
+    existing = db.query(RentalPayment).filter(RentalPayment.transaction_reference == payload.razorpay_payment_id).first()
+    if existing:
+        if existing.rental_id == rental_id:
+            return existing
+        raise HTTPException(409, "Payment already linked to another rental.")
+    amount = Decimal(rental.razorpay_amount) / 100
+    if amount > _outstanding(db, rental):
+        raise HTTPException(409, "Payment exceeds outstanding balance; contact support.")
+    payment = RentalPayment(rental_id=rental_id, amount=amount, payment_method="RAZORPAY",
+                            payment_status="successful", transaction_reference=payload.razorpay_payment_id,
+                            payment_date=datetime.now(timezone.utc))
+    db.add(payment)
+    create_notification(db, rental.farmer_id, "Rental payment confirmed", f"Payment for rental #{rental_id} verified.", "PAYMENT_RECEIVED", "/bookings")
+    db.commit()
+    db.refresh(payment)
+    return payment
+
+
 @router.get("/records/{rental_id}/payments", response_model=List[RentalPaymentResponse])
 def get_rental_payments(
     rental_id: int,
@@ -773,9 +873,11 @@ def join_rental_queue(
     if payload.requested_quantity <= 0:
         raise HTTPException(status_code=400, detail="Requested quantity must be greater than 0.")
 
-    listing = db.query(EquipmentListing).filter(EquipmentListing.listing_id == payload.listing_id).first()
-    if not listing:
-        raise HTTPException(status_code=404, detail="Equipment listing not found.")
+    listing = lock_row(db, EquipmentListing, EquipmentListing.listing_id, payload.listing_id)
+    if not listing or listing.listing_status != "active":
+        raise HTTPException(status_code=404, detail="Active equipment listing not found.")
+    if payload.requested_quantity > listing.total_quantity or listing.owner_id == current_user.id:
+        raise HTTPException(status_code=400, detail="Invalid quantity or own listing.")
 
     # Prevent duplicate active queue entries
     existing_queue = (
@@ -783,7 +885,7 @@ def join_rental_queue(
         .filter(
             RentalQueue.listing_id == payload.listing_id,
             RentalQueue.farmer_id == current_user.id,
-            RentalQueue.queue_status == "waiting",
+            RentalQueue.queue_status.in_(["waiting", "notified"]),
         )
         .first()
     )
@@ -859,23 +961,13 @@ def leave_rental_queue(
         raise HTTPException(status_code=403, detail="Unauthorized to leave this queue.")
 
     listing_id = entry.listing_id
-    removed_pos = entry.queue_position
-
+    lock_row(db, EquipmentListing, EquipmentListing.listing_id, listing_id)
+    db.refresh(entry)
+    if entry.queue_status not in {"waiting", "notified"}:
+        raise HTTPException(status_code=400, detail="Queue entry is no longer active.")
     entry.queue_status = "cancelled"
-    db.commit()
-
-    # Safely update positions for remaining waiting entries
-    remaining = (
-        db.query(RentalQueue)
-        .filter(
-            RentalQueue.listing_id == listing_id,
-            RentalQueue.queue_status == "waiting",
-            RentalQueue.queue_position > removed_pos,
-        )
-        .all()
-    )
-    for rem in remaining:
-        rem.queue_position -= 1
+    renumber_rental_queue(db, listing_id)
+    process_queue_notifications(db, listing_id)
     db.commit()
 
     return {"status": "success", "message": "Successfully left the waiting queue."}

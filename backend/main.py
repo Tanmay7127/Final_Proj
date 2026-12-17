@@ -12,7 +12,7 @@ from backend.config import settings
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    scheduler = start_scheduler()
+    scheduler = start_scheduler() if settings.ENABLE_SCHEDULER else None
     try:
         yield
     finally:

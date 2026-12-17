@@ -1,6 +1,10 @@
 import hashlib
 import hmac
 import logging
+import secrets
+import smtplib
+from email.message import EmailMessage
+from sqlalchemy.exc import IntegrityError
 from datetime import timedelta
 from jose import JWTError, jwt
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -51,7 +55,11 @@ def register(user_in: UserCreate, db: Session = Depends(get_db)):
         location=user_in.location,
     )
     db.add(db_user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="A user with this email address is already registered.")
     db.refresh(db_user)
 
     token = create_access_token(data={"sub": str(db_user.id), "role": db_user.role.value})
@@ -93,14 +101,31 @@ def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db
         }
 
     reset_token = create_access_token(
-        data={"sub": str(user.id), "type": "password_reset", "email": user.email},
+        data={"sub": str(user.id), "type": "password_reset", "email": user.email, "jti": secrets.token_urlsafe(24)},
         expires_delta=timedelta(hours=1),
     )
     user.reset_token_hash = _hash_token(reset_token)
     db.commit()
 
     if settings.DEMO_MODE:
-        logger.info("DEMO_MODE password reset token for %s: %s", user.email, reset_token)
+        logger.warning("DEMO_MODE password reset token for %s: %s", user.email, reset_token)
+    elif settings.SMTP_HOST and settings.SMTP_FROM:
+        message = EmailMessage()
+        message["Subject"] = "KrishiSetu password reset"
+        message["From"] = settings.SMTP_FROM
+        message["To"] = user.email
+        message.set_content("Enter this one-time code in the KrishiSetu password reset form. It expires in one hour.\n\n" + reset_token)
+        try:
+            with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=10) as smtp:
+                if settings.SMTP_STARTTLS:
+                    smtp.starttls()
+                if settings.SMTP_USERNAME:
+                    smtp.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD)
+                smtp.send_message(message)
+        except (OSError, smtplib.SMTPException):
+            logger.exception("Password reset email delivery failed")
+    else:
+        logger.warning("Password reset email delivery is not configured")
 
     return {
         "status": "success",
@@ -121,7 +146,7 @@ def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db))
         if data.get("type") != "password_reset":
             raise HTTPException(status_code=400, detail="Invalid reset token.")
         user_id = int(data.get("sub"))
-    except (JWTError, ValueError):
+    except (JWTError, ValueError, TypeError):
         raise HTTPException(status_code=400, detail="Invalid or expired reset token.")
 
     user = db.query(User).filter(User.id == user_id).first()
@@ -132,8 +157,13 @@ def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db))
     if not hmac.compare_digest(user.reset_token_hash, expected_hash):
         raise HTTPException(status_code=400, detail="Invalid or already used reset token.")
 
-    user.hashed_password = get_password_hash(new_pw)
-    user.reset_token_hash = None
+    updated = db.query(User).filter(User.id == user_id, User.reset_token_hash == expected_hash).update(
+        {User.hashed_password: get_password_hash(new_pw), User.reset_token_hash: None},
+        synchronize_session=False,
+    )
+    if not updated:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="Invalid or already used reset token.")
     db.commit()
     return {
         "status": "success",
@@ -178,6 +208,7 @@ def update_me(
                 detail="Current password is incorrect.",
             )
         current_user.hashed_password = get_password_hash(new_pw)
+        current_user.reset_token_hash = None
 
     db.commit()
     db.refresh(current_user)

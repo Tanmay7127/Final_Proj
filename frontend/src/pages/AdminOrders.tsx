@@ -165,7 +165,7 @@ export const AdminOrders: React.FC = () => {
                       ) : (
                         <div className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
                           <CreditCard className="w-3 h-3 text-amber-600" />
-                          <span>Simulated Test Order</span>
+                          <span>No payment recorded</span>
                         </div>
                       )}
                     </td>
@@ -176,11 +176,10 @@ export const AdminOrders: React.FC = () => {
                         onChange={(e) => handleStatusChange(order.id, e.target.value as OrderStatus)}
                         className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-semibold text-slate-800 cursor-pointer shadow-2xs hover:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500"
                       >
-                        <option value="PLACED">PLACED</option>
-                        <option value="CONFIRMED">CONFIRMED</option>
-                        <option value="SHIPPED">SHIPPED</option>
-                        <option value="DELIVERED">DELIVERED</option>
-                        <option value="CANCELLED">CANCELLED</option>
+                        <option value={order.status}>{order.status}</option>
+              {order.status === 'PLACED' && !order.razorpay_order_id && <option value="CANCELLED">CANCELLED</option>}
+              {order.status === 'CONFIRMED' && <option value="SHIPPED">SHIPPED</option>}
+              {order.status === 'SHIPPED' && <option value="DELIVERED">DELIVERED</option>}
                       </select>
                     </td>
                     <td className="py-3.5 px-4 text-slate-600 max-w-xs truncate" title={order.delivery_address}>
@@ -191,7 +190,7 @@ export const AdminOrders: React.FC = () => {
                         to={`/orders/${order.id}`}
                         className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-purple-700 bg-purple-50 hover:bg-purple-100 rounded-lg transition"
                       >
-                        <span>Invoice</span>
+                        <span>Order</span>
                         <ExternalLink className="w-3 h-3" />
                       </Link>
                     </td>

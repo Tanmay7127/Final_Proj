@@ -11,7 +11,7 @@ import { useAuth } from '../context/AuthContext';
 export const EquipmentForm: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const isEdit = Boolean(id);
 
   const [rentalId, setRentalId] = useState('');
@@ -19,7 +19,8 @@ export const EquipmentForm: React.FC = () => {
   const [type, setType] = useState<EquipmentType>('TRACTOR');
   const [description, setDescription] = useState('');
   const [rate, setRate] = useState('650');
-  const [rateUnit, setRateUnit] = useState<RateUnit>('HOUR');
+  const [quantity, setQuantity] = useState(1);
+  const [rateUnit, setRateUnit] = useState<RateUnit>('DAY');
   const [specifications, setSpecifications] = useState('');
   const [location, setLocation] = useState(user?.location || 'Nashik, Maharashtra');
   const [imageUrl, setImageUrl] = useState(
@@ -37,12 +38,13 @@ export const EquipmentForm: React.FC = () => {
           setType(eq.type);
           setDescription(eq.description);
           setRate(eq.rate.toString());
+          setQuantity(eq.stock_quantity || 1);
           setRateUnit(eq.rate_unit);
           setSpecifications(eq.specifications);
           setLocation(eq.location);
           setImageUrl(eq.image_url);
         }
-      });
+      }).catch(err => setError(err.response?.data?.detail || err.message));
     }
   }, [id, isEdit]);
 
@@ -57,6 +59,7 @@ export const EquipmentForm: React.FC = () => {
       description,
       rate: parseFloat(rate),
       rate_unit: rateUnit,
+      stock_quantity: quantity,
       specifications,
       location,
       image_url: imageUrl,
@@ -69,9 +72,10 @@ export const EquipmentForm: React.FC = () => {
       } else {
         await api.createEquipment(payload);
       }
+      await refreshUser();
       navigate('/owner/equipment');
     } catch (err: any) {
-      setError(err.message || 'Failed saving equipment listing.');
+      setError(err.response?.data?.detail || err.message || 'Failed saving equipment listing.');
     } finally {
       setIsLoading(false);
     }
@@ -158,13 +162,13 @@ export const EquipmentForm: React.FC = () => {
                 value={rateUnit}
                 onChange={(e) => setRateUnit(e.target.value as RateUnit)}
                 options={[
-                  { value: 'HOUR', label: 'Per Hour' },
                   { value: 'DAY', label: 'Per Day' },
                 ]}
               />
             </div>
           </div>
 
+          <Input type="number" label="Available fleet quantity" min={1} required value={quantity} onChange={e => setQuantity(Number(e.target.value))} />
           <div>
             <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
               General Description

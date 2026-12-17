@@ -8,8 +8,11 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 # Ensure test env uses local SQLite and a test secret before importing backend
-os.environ.setdefault("DATABASE_URL", "sqlite:///./test_krishisetu.db")
-os.environ.setdefault("SECRET_KEY", "test-only-ephemeral-signing-key-for-pytest")
+os.environ["DATABASE_URL"] = "sqlite:///:memory:"
+os.environ["SECRET_KEY"] = "test-only-ephemeral-signing-key-for-pytest"
+os.environ["DEMO_MODE"] = "false"
+os.environ["ENABLE_SCHEDULER"] = "false"
+os.environ["ALLOWED_ORIGINS"] = "http://localhost:3000,http://localhost:5173"
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(REPO_ROOT) not in sys.path:
@@ -31,6 +34,7 @@ def db_session(tmp_path):
     def _set_sqlite_pragma(dbapi_conn, _connection_record):
         cursor = dbapi_conn.cursor()
         cursor.execute("PRAGMA busy_timeout = 5000")
+        cursor.execute("PRAGMA foreign_keys = ON")
         cursor.close()
     TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
     Base.metadata.create_all(bind=engine)

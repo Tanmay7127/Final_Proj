@@ -5,6 +5,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
 from backend.database import get_db
+from backend.locking import lock_row
 from backend.models import Equipment, User, UserRole, BookingRequest, BookingStatus
 from backend.schemas import EquipmentCreate, EquipmentUpdate, EquipmentResponse, BookingResponse
 from backend.auth import get_current_user
@@ -25,7 +26,7 @@ def format_equipment_response(eq: Equipment) -> EquipmentResponse:
         rate=eq.rate,
         rate_unit=eq.rate_unit,
         location=eq.location,
-        stock_quantity=getattr(eq, "stock_quantity", 1) or 1,
+        stock_quantity=eq.stock_quantity,
         availability_status=getattr(eq, "availability_status", "AVAILABLE") or "AVAILABLE",
         image_url=eq.image_url,
         created_at=eq.created_at,
@@ -109,6 +110,7 @@ def get_equipment_bookings(id: int, db: Session = Depends(get_db)):
         resp = BookingResponse.model_validate(b)
         resp.equipment_name = eq.name
         resp.equipment_location = eq.location
+        resp.farmer_id = 0
         resp.farmer_name = "Booked Farmer"
         resp.farmer_phone = None
         results.append(resp)
@@ -149,7 +151,7 @@ def create_equipment(
             rate=eq_in.rate,
             rate_unit=eq_in.rate_unit,
             location=eq_in.location,
-            stock_quantity=eq_in.stock_quantity or 1,
+            stock_quantity=eq_in.stock_quantity if eq_in.stock_quantity is not None else 1,
             availability_status=eq_in.availability_status or "AVAILABLE",
             image_url=eq_in.image_url,
         )
@@ -176,13 +178,14 @@ def update_equipment(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    eq = db.query(Equipment).filter(Equipment.id == id).first()
+    eq = lock_row(db, Equipment, Equipment.id, id)
     if not eq:
         raise HTTPException(status_code=404, detail="Equipment not found")
     if eq.owner_id != current_user.id and current_user.role != UserRole.ADMIN:
         raise HTTPException(status_code=403, detail="Not authorized to modify this equipment")
 
     update_data = eq_update.model_dump(exclude_unset=True) if hasattr(eq_update, "model_dump") else eq_update.dict(exclude_unset=True)
+    update_data = {key: value for key, value in update_data.items() if value is not None}
     for field, val in update_data.items():
         setattr(eq, field, val)
 
@@ -198,7 +201,7 @@ def delete_equipment(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    eq = db.query(Equipment).filter(Equipment.id == id).first()
+    eq = lock_row(db, Equipment, Equipment.id, id)
     if not eq:
         raise HTTPException(status_code=404, detail="Equipment not found")
     if eq.owner_id != current_user.id and current_user.role != UserRole.ADMIN:
