@@ -1,5 +1,5 @@
 
-*Agri-input marketplace + equipment rental platform for Indian farmers*
+*KrishiSetu: Agri-input marketplace + equipment rental platform for Indian farmers*
 ---
 
 ## 1. Final Problem Definition
