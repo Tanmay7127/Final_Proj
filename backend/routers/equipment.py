@@ -1,9 +1,11 @@
+import re
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
 from backend.database import get_db
-from backend.models import Equipment, EquipmentType, User, UserRole, BookingRequest, BookingStatus
+from backend.models import Equipment, User, UserRole, BookingRequest, BookingStatus
 from backend.schemas import EquipmentCreate, EquipmentUpdate, EquipmentResponse, BookingResponse
 from backend.auth import get_current_user
 
@@ -112,17 +114,15 @@ def get_equipment_bookings(id: int, db: Session = Depends(get_db)):
         results.append(resp)
     return results
 
-import re
-
-def get_next_rental_id(db: Session) -> str:
+def _generate_candidate_rental_id(db: Session, offset: int = 0) -> str:
     max_num = 0
-    items = db.query(Equipment.rental_id).all()
-    for (rid,) in items:
+    for (rid,) in db.query(Equipment.rental_id).all():
         if rid and rid.startswith("R"):
-            digits = re.findall(r'\d+', rid)
+            digits = re.findall(r"\d+", rid)
             if digits:
                 max_num = max(max_num, int(digits[0]))
-    return f"R{max_num + 1:03d}"
+    return f"R{max_num + 1 + offset:03d}"
+
 
 @router.post("", response_model=EquipmentResponse, status_code=status.HTTP_201_CREATED)
 def create_equipment(
@@ -134,30 +134,40 @@ def create_equipment(
         current_user.is_equipment_owner = True
         db.add(current_user)
 
-    rid = eq_in.rental_id or eq_in.product_id or get_next_rental_id(db)
-    equipment = Equipment(
-        rental_id=rid,
-        product_id=rid,
-        owner_id=current_user.id,
-        name=eq_in.name,
-        type=eq_in.type,
-        description=eq_in.description,
-        specifications=eq_in.specifications,
-        rate=eq_in.rate,
-        rate_unit=eq_in.rate_unit,
-        location=eq_in.location,
-        stock_quantity=eq_in.stock_quantity or 1,
-        availability_status=eq_in.availability_status or "AVAILABLE",
-        image_url=eq_in.image_url,
-    )
-    db.add(equipment)
-    db.commit()
-    db.refresh(equipment)
-
-    resp = EquipmentResponse.model_validate(equipment)
-    resp.owner_name = current_user.name
-    resp.owner_phone = current_user.phone
-    return resp
+    explicit_rid = eq_in.rental_id or eq_in.product_id
+    max_attempts = 1 if explicit_rid else 5
+    for attempt in range(max_attempts):
+        rid = explicit_rid or _generate_candidate_rental_id(db, offset=attempt)
+        equipment = Equipment(
+            rental_id=rid,
+            product_id=rid,
+            owner_id=current_user.id,
+            name=eq_in.name,
+            type=eq_in.type,
+            description=eq_in.description,
+            specifications=eq_in.specifications,
+            rate=eq_in.rate,
+            rate_unit=eq_in.rate_unit,
+            location=eq_in.location,
+            stock_quantity=eq_in.stock_quantity or 1,
+            availability_status=eq_in.availability_status or "AVAILABLE",
+            image_url=eq_in.image_url,
+        )
+        db.add(equipment)
+        try:
+            db.commit()
+            db.refresh(equipment)
+            resp = EquipmentResponse.model_validate(equipment)
+            resp.owner_name = current_user.name
+            resp.owner_phone = current_user.phone
+            return resp
+        except IntegrityError:
+            db.rollback()
+            if explicit_rid or attempt == max_attempts - 1:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Equipment rental ID conflict. Please retry.",
+                )
 
 @router.put("/{id}", response_model=EquipmentResponse)
 def update_equipment(

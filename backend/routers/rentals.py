@@ -526,16 +526,31 @@ def update_rental_status(
     is_admin = current_user.role == UserRole.ADMIN
 
     new_status = payload.rental_status.lower()
-    valid_statuses = {"pending", "approved", "active", "completed", "cancelled", "rejected"}
+    allowed_rental_transitions = {
+        "pending": {"approved", "rejected", "cancelled"},
+        "approved": {"active", "cancelled"},
+        "active": {"completed", "cancelled"},
+        "completed": set(),
+        "cancelled": set(),
+        "rejected": set(),
+    }
+    valid_statuses = set(allowed_rental_transitions.keys())
     if new_status not in valid_statuses:
         raise HTTPException(status_code=400, detail=f"Invalid rental status: {new_status}")
 
+    current_status = (rental.rental_status or "").lower()
+    if new_status not in allowed_rental_transitions.get(current_status, set()):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid rental status transition from '{current_status}' to '{new_status}'.",
+        )
+
     # Permission verification
-    if new_status in ["approved", "rejected"]:
+    if new_status in ["approved", "rejected", "active", "completed"]:
         if not is_owner and not is_admin:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only the machinery owner can approve or reject rental requests.",
+                detail="Only the machinery owner can approve, reject, activate, or complete rental requests.",
             )
         # When approving, verify stock has not been exhausted with row-level locking
         if new_status == "approved":
