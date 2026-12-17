@@ -20,6 +20,7 @@ def get_password_hash(password: str) -> str:
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
     to_encode = data.copy()
+    to_encode.setdefault("type", "access")
     expire = datetime.now(timezone.utc) + (expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES))
     to_encode.update({"exp": expire})
     encoded_jwt = jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
@@ -34,22 +35,11 @@ def get_current_user(
         detail="Could not validate authentication credentials",
         headers={"WWW-Authenticate": "Bearer"},
     )
-    if token and token.startswith("mock-jwt"):
-        user_id = 1
-        for part in token.split("-"):
-            if part.isdigit():
-                user_id = int(part)
-                break
-        user = db.query(User).filter(User.id == user_id).first()
-        if user:
-            return user
-        user = db.query(User).first()
-        if user:
-            return user
-        raise credentials_exception
 
     try:
         payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+        if payload.get("type") != "access":
+            raise credentials_exception
         user_id_str: str = payload.get("sub")
         if user_id_str is None:
             raise credentials_exception

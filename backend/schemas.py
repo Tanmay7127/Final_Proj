@@ -1,4 +1,4 @@
-from pydantic import BaseModel, EmailStr, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from typing import Optional, List
 from datetime import datetime, date
 from decimal import Decimal
@@ -6,12 +6,12 @@ from backend.models import UserRole, ProductCategory, EquipmentType, RateUnit, B
 
 # User Schemas
 class UserBase(BaseModel):
-    name: str
+    name: str = Field(..., min_length=2, max_length=255)
     email: EmailStr
-    phone: str
+    phone: str = Field(..., min_length=10, max_length=30)
     role: UserRole
     is_equipment_owner: bool = False
-    location: str
+    location: str = Field(..., min_length=2, max_length=255)
 
     @field_validator('name')
     @classmethod
@@ -29,13 +29,13 @@ class UserBase(BaseModel):
         return v.strip()
 
 class UserCreate(UserBase):
-    password: str = "password123"
+    password: str = Field(..., min_length=8, max_length=128)
 
     @field_validator('password')
     @classmethod
     def validate_password_strength(cls, v: str) -> str:
-        if not v or len(v.strip()) < 6:
-            raise ValueError('Password must be at least 6 characters.')
+        if not v or len(v.strip()) < 8:
+            raise ValueError('Password must be at least 8 characters.')
         return v.strip()
 
 class UserResponse(UserBase):
@@ -46,11 +46,12 @@ class UserResponse(UserBase):
         from_attributes = True
 
 class UserUpdate(BaseModel):
-    name: Optional[str] = None
-    phone: Optional[str] = None
-    location: Optional[str] = None
+    name: Optional[str] = Field(default=None, max_length=255)
+    phone: Optional[str] = Field(default=None, max_length=30)
+    location: Optional[str] = Field(default=None, max_length=255)
     is_equipment_owner: Optional[bool] = None
-    password: Optional[str] = None
+    current_password: Optional[str] = None
+    password: Optional[str] = Field(default=None, min_length=8, max_length=128)
 
 class Token(BaseModel):
     access_token: str
@@ -59,14 +60,14 @@ class Token(BaseModel):
 
 class LoginRequest(BaseModel):
     email: EmailStr
-    password: Optional[str] = None
+    password: str = Field(..., min_length=1, max_length=128)
 
 class ForgotPasswordRequest(BaseModel):
     email: EmailStr
 
 class ResetPasswordRequest(BaseModel):
-    token: str
-    new_password: str
+    token: str = Field(..., min_length=1)
+    new_password: str = Field(..., min_length=8, max_length=128)
 
 # Product Schemas
 class ProductBase(BaseModel):

@@ -71,6 +71,7 @@ class User(Base):
     role = Column(Enum(UserRole, native_enum=False), default=UserRole.FARMER, nullable=False)
     is_equipment_owner = Column(Boolean, default=False, nullable=False)
     location = Column(String(255), nullable=False)
+    reset_token_hash = Column(String(64), nullable=True)
     created_at = Column(DateTime, default=utcnow)
 
     # Relationships
