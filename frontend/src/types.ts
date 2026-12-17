@@ -125,6 +125,8 @@ export type BookingStatus =
   | 'CANCELLED';
 
 export interface BookingRequest {
+  start_time?: string | null;
+  end_time?: string | null;
   id: number;
   equipment_id: number;
   equipment_name?: string;
@@ -188,6 +190,7 @@ export interface EquipmentListing {
   description?: string;
   specifications?: string;
   price_per_day: number;
+  rate_unit?: RateUnit;
   total_quantity: number;
   available_quantity?: number;
   location?: string;
@@ -209,6 +212,9 @@ export interface RentalRecord {
   quantity_rented: number;
   rental_start_date: string;
   rental_end_date: string;
+  rental_start_time?: string | null;
+  rental_end_time?: string | null;
+  rate_unit?: RateUnit;
   rental_status: 'pending' | 'approved' | 'active' | 'completed' | 'cancelled' | 'rejected';
   total_amount: number;
   created_at: string;
@@ -235,6 +241,9 @@ export interface RentalQueueEntry {
   requested_quantity: number;
   requested_start_date: string;
   requested_end_date: string;
+  requested_start_time?: string | null;
+  requested_end_time?: string | null;
+  rate_unit?: RateUnit;
   queue_position: number;
   queue_status: 'waiting' | 'notified' | 'claimed' | 'fulfilled' | 'cancelled';
   created_at: string;

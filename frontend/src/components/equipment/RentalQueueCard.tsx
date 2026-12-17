@@ -87,7 +87,7 @@ export const RentalQueueCard: React.FC<RentalQueueCardProps> = ({ entry, onRefre
             <Calendar className="w-3.5 h-3.5 text-emerald-600" /> Requested Window
           </span>
           <span className="font-bold text-slate-800">
-            {entry.requested_start_date} to {entry.requested_end_date}
+            {entry.requested_start_date} {entry.requested_start_time?.slice(0, 5)} to {entry.requested_end_date} {entry.requested_end_time?.slice(0, 5)} {entry.rate_unit === "HOUR" ? "(IST)" : ""}
           </span>
         </div>
 

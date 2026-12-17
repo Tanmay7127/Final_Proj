@@ -57,14 +57,14 @@ apiClient.interceptors.response.use(response => { normalizeImages(response.data)
   return Promise.reject(error);
 });
 
-// All rental screens use the same listing IDs and daily pricing as rental records.
+// All rental screens use the same listing IDs and billing units as rental records.
 function asEquipment(row: EquipmentListing): Equipment {
   return {
     id: row.listing_id, rental_id: row.rental_id, owner_id: row.owner_id,
     owner_name: row.owner_name, owner_phone: row.owner_phone,
     type: row.category as Equipment['type'], name: row.equipment_name,
     description: row.description || '', specifications: row.specifications || '',
-    rate: Number(row.price_per_day), rate_unit: 'DAY', location: row.location || '',
+    rate: Number(row.price_per_day), rate_unit: row.rate_unit || 'DAY', location: row.location || '',
     stock_quantity: row.total_quantity, availability_status: row.listing_status === 'active' ? 'AVAILABLE' : 'MAINTENANCE',
     image_url: (row.image_url || '').replace('/src/assets/', '/assets/'),
     created_at: row.created_at, updated_at: row.updated_at,
@@ -72,7 +72,7 @@ function asEquipment(row: EquipmentListing): Equipment {
 }
 function listingPayload(data: any) {
   return { equipment_name: data.name, category: data.type, description: data.description,
-    specifications: data.specifications, price_per_day: data.rate,
+    specifications: data.specifications, price_per_day: data.rate, rate_unit: data.rate_unit,
     total_quantity: data.stock_quantity, location: data.location,
     image_url: data.image_url, rental_id: data.rental_id };
 }
@@ -170,9 +170,9 @@ export const api = {
   },
 
   // Dynamic Availability
-  async checkEquipmentAvailability(listingId: number, startDate: string, endDate: string): Promise<AvailabilityCheck> {
+  async checkEquipmentAvailability(listingId: number, startDate: string, endDate: string, startTime?: string, endTime?: string): Promise<AvailabilityCheck> {
     const res = await apiClient.get(`/rentals/listings/${listingId}/availability`, {
-      params: { start_date: startDate, end_date: endDate }
+      params: { start_date: startDate, end_date: endDate, start_time: startTime, end_time: endTime }
     });
     return res.data;
   },
@@ -183,6 +183,8 @@ export const api = {
     quantity_rented: number;
     rental_start_date: string;
     rental_end_date: string;
+    rental_start_time?: string;
+    rental_end_time?: string;
   }): Promise<RentalRecord> {
     const res = await apiClient.post('/rentals/records', data);
     return res.data;
@@ -228,6 +230,8 @@ export const api = {
     requested_quantity: number;
     requested_start_date: string;
     requested_end_date: string;
+    requested_start_time?: string;
+    requested_end_time?: string;
   }): Promise<RentalQueueEntry> {
     const res = await apiClient.post('/rentals/queue', data);
     return res.data;

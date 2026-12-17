@@ -163,6 +163,7 @@ export const EquipmentForm: React.FC = () => {
                 onChange={(e) => setRateUnit(e.target.value as RateUnit)}
                 options={[
                   { value: 'DAY', label: 'Per Day' },
+                  { value: 'HOUR', label: 'Per Hour' },
                 ]}
               />
             </div>

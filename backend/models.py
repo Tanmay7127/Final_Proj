@@ -10,6 +10,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     Date,
+    Time,
     ForeignKey,
     Enum,
     Text,
@@ -227,7 +228,9 @@ class EquipmentListing(Base):
     category = Column(String(100), nullable=False, index=True)
     description = Column(Text, nullable=True)
     specifications = Column(Text, nullable=True)
+    # Historical column name: amount per selected billing unit.
     price_per_day = Column(Numeric(10, 2), nullable=False)
+    rate_unit = Column(String(4), nullable=False, default="DAY", server_default="DAY")
     total_quantity = Column(Integer, nullable=False, default=1)
     location = Column(String(255), nullable=True, index=True)
     listing_status = Column(String(50), nullable=False, default="active", index=True)
@@ -258,6 +261,9 @@ class RentalRecord(Base):
     quantity_rented = Column(Integer, nullable=False, default=1)
     rental_start_date = Column(Date, nullable=False)
     rental_end_date = Column(Date, nullable=False)
+    rental_start_time = Column(Time, nullable=True)
+    rental_end_time = Column(Time, nullable=True)
+    rate_unit = Column(String(4), nullable=False, default="DAY", server_default="DAY")
     rental_status = Column(String(50), nullable=False, default="pending", index=True)
     total_amount = Column(Numeric(10, 2), nullable=False)
     razorpay_order_id = Column(String(255), nullable=True)
@@ -312,6 +318,9 @@ class RentalQueue(Base):
     requested_quantity = Column(Integer, nullable=False, default=1)
     requested_start_date = Column(Date, nullable=False)
     requested_end_date = Column(Date, nullable=False)
+    requested_start_time = Column(Time, nullable=True)
+    requested_end_time = Column(Time, nullable=True)
+    rate_unit = Column(String(4), nullable=False, default="DAY", server_default="DAY")
     queue_position = Column(Integer, nullable=False, default=1)
     queue_status = Column(String(50), nullable=False, default="waiting", index=True)
     created_at = Column(DateTime, default=utcnow)

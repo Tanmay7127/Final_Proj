@@ -144,17 +144,7 @@ export const EquipmentDetail: React.FC = () => {
                   >
                     <div>
                       <span className="font-semibold text-slate-800">
-                        {new Date(b.start_date).toLocaleDateString('en-IN', {
-                          month: 'short',
-                          day: 'numeric',
-                          hour: '2-digit',
-                        })}{' '}
-                        —{' '}
-                        {new Date(b.end_date).toLocaleDateString('en-IN', {
-                          month: 'short',
-                          day: 'numeric',
-                          hour: '2-digit',
-                        })}
+                        {b.start_date}{b.start_time ? ` ${b.start_time.slice(0, 5)}` : ""} — {b.end_date}{b.end_time ? ` ${b.end_time.slice(0, 5)} (IST)` : ""}
                       </span>
                     </div>
                     <span

@@ -87,10 +87,10 @@ export const EquipmentFilters: React.FC<EquipmentFiltersProps> = ({
             className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-900 focus:outline-none focus:bg-white focus:ring-1 focus:ring-emerald-600 focus:border-emerald-600 transition cursor-pointer"
           >
             <option value="">All Rental Prices</option>
-            <option value="500">Under ₹500 / hr</option>
-            <option value="800">Under ₹800 / hr</option>
-            <option value="1200">Under ₹1,200 / hr</option>
-            <option value="2000">Under ₹2,000 / hr</option>
+            <option value="500">Under ₹500 / billing unit</option>
+            <option value="800">Under ₹800 / billing unit</option>
+            <option value="1200">Under ₹1,200 / billing unit</option>
+            <option value="2000">Under ₹2,000 / billing unit</option>
           </select>
         </div>
       </div>

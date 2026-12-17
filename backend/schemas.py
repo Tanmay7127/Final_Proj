@@ -1,6 +1,6 @@
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
-from typing import Optional, List
-from datetime import datetime, date, timezone
+from typing import Optional, List, Literal
+from datetime import datetime, date, time, timezone
 from decimal import Decimal
 from backend.models import UserRole, ProductCategory, EquipmentType, RateUnit, BookingStatus, OrderStatus
 
@@ -281,6 +281,7 @@ class EquipmentListingBase(BaseModel):
     category: str = Field(..., min_length=1, max_length=100)
     description: Optional[str] = Field(default=None, max_length=5000)
     specifications: Optional[str] = Field(default=None, max_length=5000)
+    rate_unit: Literal["DAY", "HOUR"] = "DAY"
     price_per_day: float = Field(..., gt=0, le=99999999.99, allow_inf_nan=False)
     total_quantity: int = Field(..., ge=1)
     location: Optional[str] = Field(default=None, max_length=255)
@@ -296,6 +297,7 @@ class EquipmentListingUpdate(BaseModel):
     category: Optional[str] = Field(default=None, min_length=1, max_length=100)
     description: Optional[str] = Field(default=None, max_length=5000)
     specifications: Optional[str] = Field(default=None, max_length=5000)
+    rate_unit: Optional[Literal["DAY", "HOUR"]] = None
     price_per_day: Optional[float] = Field(default=None, gt=0, le=99999999.99, allow_inf_nan=False)
     total_quantity: Optional[int] = Field(default=None, ge=1)
     location: Optional[str] = Field(default=None, max_length=255)
@@ -321,6 +323,8 @@ class RentalRecordCreate(BaseModel):
     quantity_rented: int = Field(default=1, ge=1)
     rental_start_date: date
     rental_end_date: date
+    rental_start_time: Optional[time] = None
+    rental_end_time: Optional[time] = None
 
     @model_validator(mode="after")
     def validate_dates(self):
@@ -332,6 +336,7 @@ class RentalRecordUpdateStatus(BaseModel):
     rental_status: str  # approved, rejected, active, completed, cancelled
 
 class RentalRecordResponse(BaseModel):
+    rate_unit: Literal["DAY", "HOUR"] = "DAY"
     rental_id: int
     listing_id: int
     farmer_id: int
@@ -342,6 +347,8 @@ class RentalRecordResponse(BaseModel):
     quantity_rented: int
     rental_start_date: date
     rental_end_date: date
+    rental_start_time: Optional[time] = None
+    rental_end_time: Optional[time] = None
     rental_status: str
     total_amount: float
     created_at: datetime
@@ -377,6 +384,8 @@ class RentalQueueCreate(BaseModel):
     requested_quantity: int = Field(default=1, ge=1)
     requested_start_date: date
     requested_end_date: date
+    requested_start_time: Optional[time] = None
+    requested_end_time: Optional[time] = None
 
     @model_validator(mode="after")
     def validate_dates(self):
@@ -385,6 +394,7 @@ class RentalQueueCreate(BaseModel):
         return self
 
 class RentalQueueResponse(BaseModel):
+    rate_unit: Literal["DAY", "HOUR"] = "DAY"
     queue_id: int
     listing_id: int
     farmer_id: int
@@ -393,6 +403,8 @@ class RentalQueueResponse(BaseModel):
     requested_quantity: int
     requested_start_date: date
     requested_end_date: date
+    requested_start_time: Optional[time] = None
+    requested_end_time: Optional[time] = None
     queue_position: int
     queue_status: str
     created_at: datetime
