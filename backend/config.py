@@ -1,5 +1,7 @@
 from typing import List
 import os
+import secrets
+import sys
 from pathlib import Path
 from dotenv import load_dotenv
 from pydantic_settings import BaseSettings
@@ -12,23 +14,52 @@ if root_env.exists():
 elif backend_env.exists():
     load_dotenv(backend_env)
 
+
+def _is_truthy(val: str | None) -> bool:
+    return (val or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _is_pytest() -> bool:
+    return bool(os.getenv("PYTEST_CURRENT_TEST")) or "pytest" in sys.modules
+
+
+_DEMO_MODE = _is_truthy(os.getenv("DEMO_MODE", "false"))
+_IN_TEST = _is_pytest()
+
+_DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+if not _DATABASE_URL:
+    if _DEMO_MODE or _IN_TEST:
+        _DATABASE_URL = "sqlite:///./krishisetu_demo.db"
+    else:
+        raise RuntimeError(
+            "DATABASE_URL environment variable is required when DEMO_MODE is false."
+        )
+
+_SECRET_KEY = os.getenv("SECRET_KEY", "").strip()
+if not _SECRET_KEY:
+    if _DEMO_MODE or _IN_TEST:
+        _SECRET_KEY = secrets.token_urlsafe(32)
+    else:
+        raise RuntimeError(
+            "SECRET_KEY environment variable is required when DEMO_MODE is false."
+        )
+
+
 class Settings(BaseSettings):
     PROJECT_NAME: str = "Krishisetu - Smart Agricultural Marketplace & Equipment Rental"
-    DATABASE_URL: str = os.getenv(
-        "DATABASE_URL",
-        "postgresql://postgres.iogtwvmfqmlwthyarjps:anup%40patil1@aws-0-ap-southeast-2.pooler.supabase.com:5432/postgres?sslmode=require"
-    )
-    SECRET_KEY: str = os.getenv("SECRET_KEY", "btech_krishisetu_super_secret_jwt_key_2026_safe")
+    DEMO_MODE: bool = _DEMO_MODE
+    DATABASE_URL: str = _DATABASE_URL
+    SECRET_KEY: str = _SECRET_KEY
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", str(60 * 24 * 7)))  # 7 days
-    
-    # CORS Allowed Origins (comma-separated in env or "*" for local dev)
-    ALLOWED_ORIGINS: str = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:5173,*")
 
-    # Razorpay Test Credentials
-    RAZORPAY_KEY_ID: str = os.getenv("RAZORPAY_KEY_ID", "rzp_test_KRISHISETU12345")
-    RAZORPAY_KEY_SECRET: str = os.getenv("RAZORPAY_KEY_SECRET", "test_secret_krishisetu98765")
-    
+    # CORS Allowed Origins (comma-separated in env; never "*" with credentials)
+    ALLOWED_ORIGINS: str = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:5173")
+
+    # Razorpay Credentials (must be provided via env in production)
+    RAZORPAY_KEY_ID: str = os.getenv("RAZORPAY_KEY_ID", "")
+    RAZORPAY_KEY_SECRET: str = os.getenv("RAZORPAY_KEY_SECRET", "")
+
     # FCFS Rental Window Rules
     BOOKING_CONFIRMATION_HOURS: int = int(os.getenv("BOOKING_CONFIRMATION_HOURS", "24"))
 
@@ -41,13 +72,13 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins(self) -> List[str]:
-        origins = [o.strip() for o in self.ALLOWED_ORIGINS.split(",") if o.strip()]
-        return origins if origins else ["*"]
+        origins = [o.strip() for o in self.ALLOWED_ORIGINS.split(",") if o.strip() and o.strip() != "*"]
+        return origins if origins else ["http://localhost:3000", "http://localhost:5173"]
 
     class Config:
         case_sensitive = True
-
         extra = "ignore"
+
 
 settings = Settings()
 
