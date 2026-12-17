@@ -92,3 +92,10 @@ def test_app_health_with_lifespan():
         resp = client.get("/api/health")
         assert resp.status_code == 200
         assert resp.json()["status"] == "healthy"
+
+
+def test_postgres_urls_use_installed_driver(monkeypatch):
+    from backend.config import settings
+    for prefix in ("postgres://", "postgresql://", "postgresql+psycopg2://"):
+        monkeypatch.setattr(settings, "DATABASE_URL", prefix + "localhost/test")
+        assert settings.sqlalchemy_database_url == "postgresql+psycopg2://localhost/test"

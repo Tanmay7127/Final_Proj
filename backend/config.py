@@ -75,7 +75,9 @@ class Settings(BaseSettings):
     def sqlalchemy_database_url(self) -> str:
         url = self.DATABASE_URL
         if url and url.startswith("postgres://"):
-            return url.replace("postgres://", "postgresql://", 1)
+            url = url.replace("postgres://", "postgresql://", 1)
+        if url.startswith("postgresql://"):
+            url = url.replace("postgresql://", "postgresql+psycopg2://", 1)
         return url
 
     @property
