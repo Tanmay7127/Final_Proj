@@ -1,5 +1,5 @@
 import enum
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy import (
     Column,
     Integer,
@@ -16,6 +16,10 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import relationship
 from backend.database import Base
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
 
 class UserRole(str, enum.Enum):
     FARMER = "FARMER"
@@ -67,7 +71,7 @@ class User(Base):
     role = Column(Enum(UserRole, native_enum=False), default=UserRole.FARMER, nullable=False)
     is_equipment_owner = Column(Boolean, default=False, nullable=False)
     location = Column(String(255), nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
 
     # Relationships
     products = relationship("Product", back_populates="vendor")
@@ -93,8 +97,8 @@ class Product(Base):
     stock = Column(Integer, default=0, nullable=False)
     availability_status = Column(String(50), default="IN_STOCK", nullable=False)
     image_url = Column(String(500), nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
 
     vendor = relationship("User", back_populates="products")
     cart_items = relationship("CartItem", back_populates="product", cascade="all, delete-orphan")
@@ -111,7 +115,7 @@ class CartItem(Base):
     farmer_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     product_id = Column(Integer, ForeignKey("products.id"), nullable=False)
     quantity = Column(Integer, default=1, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
 
     farmer = relationship("User", back_populates="cart_items")
     product = relationship("Product", back_populates="cart_items")
@@ -126,8 +130,8 @@ class Order(Base):
     delivery_address = Column(String(500), nullable=False, default="Registered Farm Address")
     razorpay_order_id = Column(String(255), nullable=True)
     razorpay_payment_id = Column(String(255), nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
 
     farmer = relationship("User", back_populates="orders")
     items = relationship("OrderItem", back_populates="order", cascade="all, delete-orphan")
@@ -161,8 +165,8 @@ class Equipment(Base):
     stock_quantity = Column(Integer, default=1, nullable=False)
     availability_status = Column(String(50), default="AVAILABLE", nullable=False)
     image_url = Column(String(500), nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
 
     owner = relationship("User", back_populates="equipment")
     bookings = relationship("BookingRequest", back_populates="equipment", cascade="all, delete-orphan")
@@ -186,8 +190,8 @@ class BookingRequest(Base):
     status = Column(Enum(BookingStatus, native_enum=False), default=BookingStatus.CONFIRMATION_PENDING, nullable=False, index=True)
     queue_position = Column(Integer, nullable=True)
     confirmation_deadline = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
 
     farmer = relationship("User", back_populates="bookings")
     equipment = relationship("Equipment", back_populates="bookings")
@@ -228,8 +232,8 @@ class EquipmentListing(Base):
     listing_status = Column(String(50), nullable=False, default="active", index=True)
     image_url = Column(String(500), nullable=True)
     rental_id = Column(String(20), nullable=True, index=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
 
     owner = relationship("User", back_populates="equipment_listings")
     rentals = relationship("RentalRecord", back_populates="listing", cascade="all, delete-orphan")
@@ -255,8 +259,8 @@ class RentalRecord(Base):
     rental_end_date = Column(Date, nullable=False)
     rental_status = Column(String(50), nullable=False, default="pending", index=True)
     total_amount = Column(Numeric(10, 2), nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
 
     listing = relationship("EquipmentListing", back_populates="rentals")
     farmer = relationship("User", back_populates="rental_records")
@@ -291,7 +295,7 @@ class RentalPayment(Base):
     payment_status = Column(String(50), nullable=False, default="pending", index=True)
     transaction_reference = Column(String(255), unique=True, nullable=True)
     payment_date = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
 
     rental = relationship("RentalRecord", back_populates="payments")
 
@@ -307,7 +311,7 @@ class RentalQueue(Base):
     requested_end_date = Column(Date, nullable=False)
     queue_position = Column(Integer, nullable=False, default=1)
     queue_status = Column(String(50), nullable=False, default="waiting", index=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
 
     listing = relationship("EquipmentListing", back_populates="queue_entries")
     farmer = relationship("User", back_populates="rental_queue_entries")
@@ -331,7 +335,7 @@ class Notification(Base):
     type = Column(String(50), nullable=False, default="INFO")
     link = Column(String(255), nullable=True)
     is_read = Column(Boolean, default=False, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
 
     user = relationship("User", back_populates="notifications")
 

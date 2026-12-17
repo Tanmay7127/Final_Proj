@@ -1,6 +1,6 @@
 import logging
 from typing import List, Optional
-from datetime import datetime, date
+from datetime import datetime, date, timezone
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, and_, func, text
@@ -255,7 +255,7 @@ def update_equipment_listing(
         if val is not None:
             setattr(item, field, val)
 
-    item.updated_at = datetime.utcnow()
+    item.updated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(item)
 
@@ -298,7 +298,7 @@ def delete_or_deactivate_listing(
     if active_rentals > 0:
         # Safe deactivation policy
         item.listing_status = "deactivated"
-        item.updated_at = datetime.utcnow()
+        item.updated_at = datetime.now(timezone.utc)
         db.commit()
         return {
             "status": "deactivated",
@@ -307,7 +307,7 @@ def delete_or_deactivate_listing(
 
     # Safe deactivation
     item.listing_status = "deactivated"
-    item.updated_at = datetime.utcnow()
+    item.updated_at = datetime.now(timezone.utc)
     db.commit()
     return {"status": "success", "message": "Equipment listing successfully deactivated."}
 
@@ -553,7 +553,7 @@ def update_rental_status(
             raise HTTPException(status_code=403, detail="Unauthorized to cancel this rental.")
 
     rental.rental_status = new_status
-    rental.updated_at = datetime.utcnow()
+    rental.updated_at = datetime.now(timezone.utc)
 
     # Issue status notifications
     if new_status == "approved":
@@ -655,7 +655,7 @@ def record_rental_payment(
     if status_val not in {"successful", "failed", "pending"}:
         raise HTTPException(status_code=400, detail="Payment status must be 'successful', 'failed', or 'pending'.")
 
-    tx_ref = payload.transaction_reference or f"TXN-RENT-{payload.rental_id}-{int(datetime.utcnow().timestamp())}"
+    tx_ref = payload.transaction_reference or f"TXN-RENT-{payload.rental_id}-{int(datetime.now(timezone.utc).timestamp())}"
 
     # Duplicate transaction reference prevention
     existing_txn = db.query(RentalPayment).filter(RentalPayment.transaction_reference == tx_ref).first()
@@ -671,7 +671,7 @@ def record_rental_payment(
         payment_method=payload.payment_method.upper(),
         payment_status=status_val,
         transaction_reference=tx_ref,
-        payment_date=datetime.utcnow(),
+        payment_date=datetime.now(timezone.utc),
     )
     db.add(new_payment)
 

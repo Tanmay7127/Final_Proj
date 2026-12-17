@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from apscheduler.schedulers.background import BackgroundScheduler
 from sqlalchemy.orm import Session
 from backend.database import SessionLocal
@@ -16,7 +16,7 @@ def process_expired_bookings():
     3. Promotes the next QUEUED booking for the same equipment and dates.
     """
     db: Session = SessionLocal()
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     try:
         expired_bookings = (
             db.query(BookingRequest)

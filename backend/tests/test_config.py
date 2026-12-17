@@ -64,3 +64,31 @@ def test_cors_origins_never_wildcard():
     assert "*" not in settings.cors_origins
     assert "http://localhost:3000" in settings.cors_origins
     assert "http://localhost:5173" in settings.cors_origins
+
+
+def test_seed_refuses_when_demo_mode_false():
+    env = os.environ.copy()
+    env["DATABASE_URL"] = "sqlite:///./test_seed_refuse.db"
+    env["SECRET_KEY"] = "test-secret-key-for-seed-check"
+    env.pop("PYTEST_CURRENT_TEST", None)
+    env["DEMO_MODE"] = "false"
+
+    result = subprocess.run(
+        [sys.executable, "-m", "backend.seed"],
+        cwd=str(REPO_ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "DEMO_MODE" in result.stderr
+
+
+def test_app_health_with_lifespan():
+    from fastapi.testclient import TestClient
+    from backend.main import app
+
+    with TestClient(app) as client:
+        resp = client.get("/api/health")
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "healthy"

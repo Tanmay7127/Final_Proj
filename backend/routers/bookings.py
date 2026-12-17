@@ -1,5 +1,5 @@
 from typing import List
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from backend.database import get_db
@@ -39,7 +39,7 @@ def create_booking(
     if not eq:
         raise HTTPException(status_code=404, detail="Equipment not found.")
 
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
 
     # Check if already CONFIRMED for overlapping dates
     overlapping_confirmed = (
@@ -189,7 +189,7 @@ def cancel_booking(
     prev_status = b.status
     b.status = BookingStatus.CANCELLED
     b.queue_position = None
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
 
     if prev_status in [BookingStatus.CONFIRMATION_PENDING, BookingStatus.CONFIRMED]:
         queued_list = (

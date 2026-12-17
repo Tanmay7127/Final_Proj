@@ -1,9 +1,11 @@
+import argparse
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from datetime import datetime, timedelta
-from backend.database import SessionLocal, engine, Base
+from datetime import datetime, timedelta, timezone
+from backend.config import settings
+from backend.database import SessionLocal
 from backend.models import (
     User,
     UserRole,
@@ -17,10 +19,11 @@ from backend.models import (
 )
 from backend.auth import get_password_hash
 
-def seed(reset: bool = False):
-    if reset:
-        Base.metadata.drop_all(bind=engine)
-    Base.metadata.create_all(bind=engine)
+def seed(force: bool = False):
+    if not settings.DEMO_MODE and not force:
+        raise RuntimeError(
+            "Refusing to run seed when DEMO_MODE is false. Pass --force to override."
+        )
     db = SessionLocal()
 
     try:
@@ -367,7 +370,7 @@ def seed(reset: bool = False):
         # 4. FCFS Bookings Demo
         eq1 = db.query(Equipment).first()
         if eq1 and db.query(BookingRequest).count() == 0:
-            now = datetime.utcnow()
+            now = datetime.now(timezone.utc)
             b1 = BookingRequest(
                 farmer_id=farmer1.id,
                 equipment_id=eq1.id,
@@ -396,5 +399,16 @@ def seed(reset: bool = False):
         db.close()
 
 if __name__ == "__main__":
-    seed()
+    parser = argparse.ArgumentParser(description="Seed Krishisetu demo database")
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Allow seeding even when DEMO_MODE is false",
+    )
+    args = parser.parse_args()
+    try:
+        seed(force=args.force)
+    except RuntimeError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
 
