@@ -1,6 +1,6 @@
 import logging
 from typing import List, Optional
-from datetime import datetime, date, timezone
+from datetime import datetime, date, time, timezone
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, and_, func, text
@@ -38,6 +38,7 @@ from decimal import Decimal
 import uuid
 from pydantic import BaseModel, Field
 from backend.gateway import create_gateway_order, verify_gateway_payment
+from backend.rental_time import window, billing_duration, peak_reserved
 
 logger = logging.getLogger(__name__)
 def create_notification(db: Session, user_id: int, title: str, message: str, type: str, link: Optional[str] = None):
@@ -54,38 +55,45 @@ router = APIRouter(prefix="/api/rentals", tags=["4-Table Agricultural Equipment 
 # --------------------------------------------------------------------
 # HELPER: Compute dynamic availability
 # --------------------------------------------------------------------
+def describe_window(start, end, start_time=None, end_time=None):
+    if start_time is not None and end_time is not None:
+        return f"{start} {start_time:%H:%M} to {end} {end_time:%H:%M} IST"
+    return f"{start} to {end}"
+
+
+def validate_window(unit, start, end, start_time=None, end_time=None):
+    try:
+        return billing_duration(unit, start, end, start_time, end_time)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 def compute_available_quantity(
     db: Session,
     listing_id: int,
     start_date: date,
     end_date: date,
+    start_time: Optional[time] = None,
+    end_time: Optional[time] = None,
 ) -> int:
-    """
-    Available Quantity = Total Quantity - Sum of overlapping approved/active rentals.
-    Overlapping condition: rental_start_date <= end_date AND rental_end_date >= start_date
-    """
     listing = db.query(EquipmentListing).filter(EquipmentListing.listing_id == listing_id).first()
-    if not listing:
+    if not listing or listing.listing_status != "active":
         return 0
-
-    if listing.listing_status != "active":
-        return 0
-    events = {}
+    try:
+        requested = window(start_date, end_date, start_time, end_time)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    reservations = []
     for rental in db.query(RentalRecord).filter(
         RentalRecord.listing_id == listing_id,
         RentalRecord.rental_status.in_(["approved", "active"]),
         RentalRecord.rental_start_date <= end_date,
         RentalRecord.rental_end_date >= start_date,
     ).all():
-        first = max(start_date, rental.rental_start_date).toordinal()
-        last = min(end_date, rental.rental_end_date).toordinal() + 1
-        events[first] = events.get(first, 0) + rental.quantity_rented
-        events[last] = events.get(last, 0) - rental.quantity_rented
-    running = peak = 0
-    for point in sorted(events):
-        running += events[point]
-        peak = max(peak, running)
-    return max(0, listing.total_quantity - peak)
+        first, last = window(rental.rental_start_date, rental.rental_end_date,
+                             rental.rental_start_time, rental.rental_end_time)
+        reservations.append((first, last, rental.quantity_rented))
+    return max(0, listing.total_quantity - peak_reserved(requested, reservations))
 
 
 def process_queue_notifications(db: Session, listing_id: int):
@@ -106,7 +114,8 @@ def process_queue_notifications(db: Session, listing_id: int):
 
     for entry in waiting_entries:
         avail = compute_available_quantity(
-            db, listing_id, entry.requested_start_date, entry.requested_end_date
+            db, listing_id, entry.requested_start_date, entry.requested_end_date,
+            entry.requested_start_time, entry.requested_end_time
         )
         if avail >= entry.requested_quantity:
             entry.queue_status = "notified"
@@ -116,7 +125,7 @@ def process_queue_notifications(db: Session, listing_id: int):
                 db,
                 user_id=entry.farmer_id,
                 title="Machinery Available! (Queue Alert)",
-                message=f"A unit of {eq_name} is now available for your requested dates ({entry.requested_start_date} to {entry.requested_end_date}). Claim your reservation now!",
+                message=f"A unit of {eq_name} is now available for your requested dates ({describe_window(entry.requested_start_date, entry.requested_end_date, entry.requested_start_time, entry.requested_end_time)}). Claim your reservation now!",
                 type="QUEUE_NOTIFIED",
                 link="/bookings",
             )
@@ -238,6 +247,7 @@ def create_equipment_listing(
         description=payload.description or "",
         specifications=payload.specifications or "",
         price_per_day=payload.price_per_day,
+        rate_unit=payload.rate_unit,
         total_quantity=payload.total_quantity,
         location=payload.location or current_user.location,
         listing_status=payload.listing_status or "active",
@@ -273,6 +283,19 @@ def update_equipment_listing(
             detail="Unauthorized: You can only edit your own equipment listings.",
         )
 
+    if payload.rate_unit is not None and payload.rate_unit != item.rate_unit:
+        if payload.price_per_day is None:
+            raise HTTPException(400, "Provide the new rate when changing billing units.")
+        outstanding = db.query(RentalRecord).filter(
+            RentalRecord.listing_id == listing_id,
+            RentalRecord.rental_status.in_(["pending", "approved", "active"]),
+        ).first()
+        queued = db.query(RentalQueue).filter(
+            RentalQueue.listing_id == listing_id,
+            RentalQueue.queue_status.in_(["waiting", "notified"]),
+        ).first()
+        if outstanding or queued:
+            raise HTTPException(409, "Resolve open rentals and waiting queue entries before changing the billing unit.")
     if payload.total_quantity is not None and payload.total_quantity < item.total_quantity:
         # Conservatively prevent capacity reductions while approved future reservations exist.
         if db.query(RentalRecord).filter(RentalRecord.listing_id == listing_id, RentalRecord.rental_status.in_(["approved", "active"]), RentalRecord.rental_end_date >= date.today()).first():
@@ -378,7 +401,8 @@ def get_public_schedule(listing_id: int, db: Session = Depends(get_db)):
     ).order_by(RentalRecord.rental_start_date).all()
     return [{"id": r.rental_id, "equipment_id": listing_id, "farmer_id": 0,
              "farmer_name": "Reserved", "start_date": r.rental_start_date,
-             "end_date": r.rental_end_date, "created_at": r.created_at,
+             "end_date": r.rental_end_date, "start_time": r.rental_start_time,
+             "end_time": r.rental_end_time, "created_at": r.created_at,
              "status": "CONFIRMED", "queue_position": 0} for r in records]
 
 
@@ -387,6 +411,8 @@ def check_availability(
     listing_id: int,
     start_date: date = Query(..., description="Start date (YYYY-MM-DD)"),
     end_date: date = Query(..., description="End date (YYYY-MM-DD)"),
+    start_time: Optional[time] = None,
+    end_time: Optional[time] = None,
     db: Session = Depends(get_db),
 ):
     if end_date < start_date:
@@ -396,7 +422,8 @@ def check_availability(
     if not listing:
         raise HTTPException(status_code=404, detail="Equipment listing not found.")
 
-    avail = compute_available_quantity(db, listing_id, start_date, end_date)
+    validate_window(listing.rate_unit, start_date, end_date, start_time, end_time)
+    avail = compute_available_quantity(db, listing_id, start_date, end_date, start_time, end_time)
     booked = listing.total_quantity - avail
 
     return AvailabilityCheckResponse(
@@ -434,21 +461,23 @@ def request_rental(
 
     if listing.owner_id == current_user.id:
         raise HTTPException(status_code=400, detail="You cannot rent your own listing.")
-    available_qty = compute_available_quantity(db, payload.listing_id, payload.rental_start_date, payload.rental_end_date)
+    duration = validate_window(listing.rate_unit, payload.rental_start_date, payload.rental_end_date,
+                               payload.rental_start_time, payload.rental_end_time)
+    available_qty = compute_available_quantity(db, payload.listing_id, payload.rental_start_date, payload.rental_end_date,
+                                              payload.rental_start_time, payload.rental_end_time)
 
     if payload.quantity_rented > available_qty:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(
                 f"Requested quantity ({payload.quantity_rented}) exceeds available quantity ({available_qty}) "
-                f"for the selected dates ({payload.rental_start_date} to {payload.rental_end_date}). "
+                f"for the selected dates ({describe_window(payload.rental_start_date, payload.rental_end_date, payload.rental_start_time, payload.rental_end_time)}). "
                 f"You can join the waiting queue for this equipment."
             ),
         )
 
     # Compute duration and total amount
-    duration_days = max(1, (payload.rental_end_date - payload.rental_start_date).days + 1)
-    total_amount = listing.price_per_day * duration_days * payload.quantity_rented
+    total_amount = listing.price_per_day * duration * payload.quantity_rented
     if total_amount > Decimal("99999999.99"):
         raise HTTPException(status_code=400, detail="Rental total exceeds the supported amount.")
 
@@ -458,17 +487,20 @@ def request_rental(
         quantity_rented=payload.quantity_rented,
         rental_start_date=payload.rental_start_date,
         rental_end_date=payload.rental_end_date,
+        rental_start_time=payload.rental_start_time,
+        rental_end_time=payload.rental_end_time,
+        rate_unit=listing.rate_unit,
         rental_status="pending",
         total_amount=total_amount,
     )
     db.add(new_rental)
-    db.query(RentalQueue).filter(RentalQueue.listing_id == payload.listing_id, RentalQueue.farmer_id == current_user.id, RentalQueue.queue_status.in_(["waiting", "notified"]), RentalQueue.requested_start_date == payload.rental_start_date, RentalQueue.requested_end_date == payload.rental_end_date).update({RentalQueue.queue_status: "claimed"}, synchronize_session=False)
+    db.query(RentalQueue).filter(RentalQueue.listing_id == payload.listing_id, RentalQueue.farmer_id == current_user.id, RentalQueue.queue_status.in_(["waiting", "notified"]), RentalQueue.requested_start_date == payload.rental_start_date, RentalQueue.requested_end_date == payload.rental_end_date, RentalQueue.requested_start_time == payload.rental_start_time, RentalQueue.requested_end_time == payload.rental_end_time).update({RentalQueue.queue_status: "claimed"}, synchronize_session=False)
     renumber_rental_queue(db, listing.listing_id)
     create_notification(
         db,
         user_id=listing.owner_id,
         title="New Rental Request",
-        message=f"Farmer {current_user.name} submitted a rental request for {payload.quantity_rented} unit(s) of {listing.equipment_name} ({payload.rental_start_date} to {payload.rental_end_date}).",
+        message=f"Farmer {current_user.name} submitted a rental request for {payload.quantity_rented} unit(s) of {listing.equipment_name} ({describe_window(payload.rental_start_date, payload.rental_end_date, payload.rental_start_time, payload.rental_end_time)}).",
         type="RENTAL_REQUEST",
         link="/owner/bookings",
     )
@@ -581,7 +613,8 @@ def update_rental_status(
         # When approving, verify stock has not been exhausted with row-level locking
         if new_status == "approved":
             avail = compute_available_quantity(
-                db, rental.listing_id, rental.rental_start_date, rental.rental_end_date
+                db, rental.listing_id, rental.rental_start_date, rental.rental_end_date,
+                rental.rental_start_time, rental.rental_end_time
             )
             if rental.quantity_rented > avail:
                 raise HTTPException(
@@ -898,6 +931,9 @@ def join_rental_queue(
     if payload.requested_quantity > listing.total_quantity or listing.owner_id == current_user.id:
         raise HTTPException(status_code=400, detail="Invalid quantity or own listing.")
 
+    validate_window(listing.rate_unit, payload.requested_start_date, payload.requested_end_date,
+                    payload.requested_start_time, payload.requested_end_time)
+
     # Prevent duplicate active queue entries
     existing_queue = (
         db.query(RentalQueue)
@@ -930,6 +966,9 @@ def join_rental_queue(
         requested_quantity=payload.requested_quantity,
         requested_start_date=payload.requested_start_date,
         requested_end_date=payload.requested_end_date,
+        requested_start_time=payload.requested_start_time,
+        requested_end_time=payload.requested_end_time,
+        rate_unit=listing.rate_unit,
         queue_position=int(current_max_pos) + 1,
         queue_status="waiting",
     )

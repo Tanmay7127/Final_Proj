@@ -126,7 +126,7 @@ export const RentalRecordCard: React.FC<RentalRecordCardProps> = ({
             <Calendar className="w-3.5 h-3.5 text-emerald-600" /> Rental Duration
           </span>
           <span className="font-bold text-slate-800">
-            {rental.rental_start_date} to {rental.rental_end_date}
+            {rental.rental_start_date} {rental.rental_start_time?.slice(0, 5)} to {rental.rental_end_date} {rental.rental_end_time?.slice(0, 5)} {rental.rate_unit === "HOUR" ? "(IST)" : ""}
           </span>
         </div>
 

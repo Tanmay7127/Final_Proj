@@ -32,60 +32,69 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const { user } = useAuth();
   const navigate = useNavigate();
 
+  const hourly = equipment.rate_unit === "HOUR";
+  const indiaDate = (day: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(day);
+
   // Tomorrow default
   const tomorrow = new Date();
   tomorrow.setDate(tomorrow.getDate() + 1);
-  const startDateDefault = tomorrow.toISOString().split('T')[0];
+  const startDateDefault = indiaDate(tomorrow);
 
   const dayAfter = new Date();
   dayAfter.setDate(dayAfter.getDate() + 3);
-  const endDateDefault = dayAfter.toISOString().split('T')[0];
+  const endDateDefault = indiaDate(dayAfter);
 
   const [startDate, setStartDate] = useState(startDateDefault);
-  const [endDate, setEndDate] = useState(endDateDefault);
+  const [endDate, setEndDate] = useState(hourly ? startDateDefault : endDateDefault);
+  const [startTime, setStartTime] = useState("09:00");
+  const [endTime, setEndTime] = useState("12:00");
   const [quantity, setQuantity] = useState<number>(1);
   const [isLoading, setIsLoading] = useState(false);
   const [isCheckingAvail, setIsCheckingAvail] = useState(false);
   const [availableQty, setAvailableQty] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Check dynamic availability whenever dates change
+  const durationMs = hourly
+    ? Date.parse(`${endDate}T${endTime}:00Z`) - Date.parse(`${startDate}T${startTime}:00Z`)
+    : Date.parse(endDate) - Date.parse(startDate);
+  const duration = hourly ? Math.ceil(durationMs / 3600000) : Math.round(durationMs / 86400000) + 1;
+  const validWindow = Boolean(startDate && endDate && (!hourly || (startTime && endTime)))
+    && Number.isFinite(duration) && (hourly ? durationMs > 0 : durationMs >= 0);
+  const totalAmount = validWindow ? Math.round(Number(equipment.rate) * duration * quantity * 100) / 100 : 0;
+  const windowKey = [equipment.id, startDate, endDate, hourly ? startTime : "", hourly ? endTime : ""].join("|");
+  const [checkedWindow, setCheckedWindow] = useState("");
+
+  // Ignore stale availability responses after the window changes.
   useEffect(() => {
-    if (!startDate || !endDate) return;
-    if (endDate < startDate) {
-      setAvailableQty(0);
-      return;
-    }
+    if (!isOpen || !validWindow) return;
+    let cancelled = false;
+    setIsCheckingAvail(true);
+    setAvailableQty(null);
+    setError(null);
+    api.checkEquipmentAvailability(equipment.id, startDate, endDate,
+      hourly ? startTime : undefined, hourly ? endTime : undefined)
+      .then(res => {
+        if (!cancelled) {
+          setAvailableQty(res.available_quantity);
+          setCheckedWindow(windowKey);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setError("Could not check availability. Try again.");
+      })
+      .finally(() => {
+        if (!cancelled) setIsCheckingAvail(false);
+      });
+    return () => { cancelled = true; };
+  }, [windowKey, validWindow, isOpen]);
 
-    const checkAvail = async () => {
-      setIsCheckingAvail(true);
-      try {
-        const res = await api.checkEquipmentAvailability(equipment.id, startDate, endDate);
-        setAvailableQty(res.available_quantity);
-      } catch {
-        setAvailableQty(null);
-        setError("Could not check availability. Try again.");
-      } finally {
-        setIsCheckingAvail(false);
-      }
-    };
-
-    checkAvail();
-  }, [equipment.id, startDate, endDate]);
-
-  const daysDuration = Math.max(
-    1,
-    Math.round(
-      (new Date(endDate).getTime() - new Date(startDate).getTime()) / (1000 * 60 * 60 * 24)
-    ) + 1
-  );
-  const totalAmount = Math.round(Number(equipment.rate) * daysDuration * quantity * 100) / 100;
-
-  const isAvailable = availableQty !== null && availableQty >= quantity;
+  const ready = validWindow && !isCheckingAvail && checkedWindow === windowKey && availableQty !== null;
+  const isAvailable = ready && availableQty! >= quantity;
 
   // Handle Rental Request
   const handleRentalRequest = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isAvailable) return;
     if (!user) {
       navigate('/login');
       return;
@@ -100,6 +109,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         quantity_rented: quantity,
         rental_start_date: startDate,
         rental_end_date: endDate,
+        rental_start_time: hourly ? startTime : undefined,
+        rental_end_time: hourly ? endTime : undefined,
       });
 
       if (onSuccess) onSuccess();
@@ -115,6 +126,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
 
   // Handle Join Queue
   const handleJoinQueue = async () => {
+    if (!ready || isAvailable) return;
     if (!user) {
       navigate('/login');
       return;
@@ -129,6 +141,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         requested_quantity: quantity,
         requested_start_date: startDate,
         requested_end_date: endDate,
+        requested_start_time: hourly ? startTime : undefined,
+        requested_end_time: hourly ? endTime : undefined,
       });
 
       alert(`Successfully joined waiting queue at Position #${qRes.queue_position}!`);
@@ -187,7 +201,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             <input
               type="date"
               value={startDate}
-              min={new Date().toISOString().split('T')[0]}
+              min={indiaDate(new Date())}
               onChange={(e) => setStartDate(e.target.value)}
               required
               className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600"
@@ -209,6 +223,25 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           </div>
         </div>
 
+        {hourly && (
+          <div className="space-y-1">
+            <div className="grid grid-cols-2 gap-3">
+              <label className="text-xs font-semibold text-slate-700">
+                Start Time (IST)
+                <input type="time" value={startTime} onChange={e => setStartTime(e.target.value)}
+                  required className="mt-1 w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm" />
+              </label>
+              <label className="text-xs font-semibold text-slate-700">
+                End Time (IST)
+                <input type="time" value={endTime} onChange={e => setEndTime(e.target.value)}
+                  required className="mt-1 w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-sm" />
+              </label>
+            </div>
+            <p className="text-xs text-slate-500">Partial hours are billed as a full hour.</p>
+          </div>
+        )}
+        {!validWindow && <p className="text-xs text-rose-700">Choose a valid rental window.</p>}
+
         {/* Quantity Selection */}
         <div>
           <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
@@ -228,7 +261,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                 ? 'Calculating availability...'
                 : availableQty !== null
                 ? availableQty > 0
-                  ? `✓ ${availableQty} unit(s) available for selected dates`
+                  ? `✓ ${availableQty} unit(s) available for selected window`
                   : '⚠️ 0 units available (Fully Booked)'
                 : ''}
             </span>
@@ -239,10 +272,10 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-1.5 text-xs">
           <div className="flex justify-between text-slate-600">
             <span>Rental Duration:</span>
-            <span className="font-semibold text-slate-800">{daysDuration} Day(s)</span>
+            <span className="font-semibold text-slate-800">{validWindow ? duration : "—"} {hourly ? "Hour(s)" : "Day(s)"}</span>
           </div>
           <div className="flex justify-between text-slate-600">
-            <span>Daily Rate per Machine:</span>
+            <span>{hourly ? "Hourly" : "Daily"} Rate per Machine:</span>
             <span className="font-semibold text-slate-800">₹{equipment.rate}</span>
           </div>
           <div className="flex justify-between text-slate-600">
@@ -278,6 +311,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
               size="sm"
               isLoading={isLoading}
               onClick={handleJoinQueue}
+              disabled={!ready}
               leftIcon={<Clock className="w-4 h-4" />}
             >
               Join Waiting Queue

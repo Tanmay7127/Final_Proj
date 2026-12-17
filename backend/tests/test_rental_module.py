@@ -154,3 +154,61 @@ def test_full_rental_module(client, db_session):
     res = client.delete(f"/api/rentals/listings/{listing_id}", headers=headers_owner1)
     assert res.status_code == 200
     print("[PASS] Safe deactivation executed successfully:", res.json())
+
+
+def test_hourly_rental_billing_and_queue(client, db_session):
+    db, _ = db_session
+    users = []
+    for role in ('owner', 'farmer', 'other'):
+        user = User(name=f"Hourly {role}", email=f"hourly-{role}@example.com",
+                    hashed_password=get_password_hash("StrongPassword123"), phone="9876500000",
+                    role=UserRole.FARMER, is_equipment_owner=role == "owner", location="Nashik")
+        db.add(user)
+        users.append(user)
+    db.commit()
+    owner, farmer, other = [
+        {"Authorization": f"Bearer {create_access_token({'sub': str(user.id)})}"} for user in users
+    ]
+    res = client.post("/api/rentals/listings", headers=owner, json={
+        "equipment_name": "Hourly Tractor", "category": "TRACTOR", "price_per_day": 650,
+        "rate_unit": "HOUR", "total_quantity": 1, "location": "Nashik"
+    })
+    assert res.status_code == 201, res.text
+    assert res.json()["rate_unit"] == "HOUR"
+    listing_id = res.json()["listing_id"]
+    day = str(date.today() + timedelta(days=2))
+    payload = {"listing_id": listing_id, "quantity_rented": 1,
+               "rental_start_date": day, "rental_end_date": day}
+    assert client.post("/api/rentals/records", headers=farmer, json=payload).status_code == 400
+    res = client.post("/api/rentals/records", headers=farmer, json={
+        **payload, "rental_start_time": "09:00", "rental_end_time": "12:00"
+    })
+    assert res.status_code == 201, res.text
+    assert res.json()["total_amount"] == 1950
+    assert res.json()["rate_unit"] == "HOUR"
+    rental_id = res.json()["rental_id"]
+    assert client.patch(f"/api/rentals/records/{rental_id}/status", headers=owner,
+                        json={"rental_status": "approved"}).status_code == 200
+    url = f"/api/rentals/listings/{listing_id}/availability"
+    for start, end, expected in [("11:00", "13:00", 0), ("12:00", "13:00", 1)]:
+        res = client.get(url, params={"start_date": day, "end_date": day, "start_time": start, "end_time": end})
+        assert res.status_code == 200, res.text
+        assert res.json()["available_quantity"] == expected
+    res = client.post("/api/rentals/queue", headers=other, json={
+        "listing_id": listing_id, "requested_quantity": 1, "requested_start_date": day,
+        "requested_end_date": day, "requested_start_time": "10:00", "requested_end_time": "11:00"
+    })
+    assert res.status_code == 201, res.text
+    assert res.json()["rate_unit"] == "HOUR"
+    assert client.put(f"/api/rentals/listings/{listing_id}", headers=owner,
+                      json={"rate_unit": "DAY", "price_per_day": 650}).status_code == 409
+    assert client.patch(f"/api/rentals/records/{rental_id}/status", headers=owner,
+                        json={"rental_status": "cancelled"}).status_code == 200
+    res = client.get("/api/rentals/my-queue", headers=other)
+    assert res.json()[0]["queue_status"] == "notified"
+    res = client.post("/api/rentals/records", headers=other, json={
+        **payload, "rental_start_time": "10:00", "rental_end_time": "11:00"
+    })
+    assert res.status_code == 201, res.text
+    assert res.json()["total_amount"] == 650
+    assert client.get("/api/rentals/my-queue", headers=other).json() == []

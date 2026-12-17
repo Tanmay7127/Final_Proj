@@ -66,6 +66,8 @@ const ActivityCard: React.FC<{
   const id = rental?.rental_id ?? queue!.queue_id;
   const start = rental?.rental_start_date ?? queue!.requested_start_date;
   const end = rental?.rental_end_date ?? queue!.requested_end_date;
+  const startTime = rental?.rental_start_time ?? queue?.requested_start_time;
+  const endTime = rental?.rental_end_time ?? queue?.requested_end_time;
   const quantity = rental?.quantity_rented ?? queue!.requested_quantity;
   const canCancel = rental ? rental.can_cancel : ['waiting', 'notified'].includes(status);
 
@@ -101,11 +103,11 @@ const ActivityCard: React.FC<{
       <dl className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm bg-slate-50 border border-slate-100 rounded-xl p-4">
         <div>
           <dt className="text-xs text-slate-500 flex items-center gap-1"><Calendar className="w-3.5 h-3.5 text-emerald-600" /> Start date</dt>
-          <dd className="font-semibold text-slate-900">{dateOnly(start)}</dd>
+          <dd className="font-semibold text-slate-900">{dateOnly(start)}{startTime ? ` · ${startTime.slice(0, 5)} IST` : ""}</dd>
         </div>
         <div>
           <dt className="text-xs text-slate-500 flex items-center gap-1"><Calendar className="w-3.5 h-3.5 text-emerald-600" /> End date</dt>
-          <dd className="font-semibold text-slate-900">{dateOnly(end)}</dd>
+          <dd className="font-semibold text-slate-900">{dateOnly(end)}{endTime ? ` · ${endTime.slice(0, 5)} IST` : ""}</dd>
         </div>
         <div>
           <dt className="text-xs text-slate-500">Requested by (farmer)</dt>
