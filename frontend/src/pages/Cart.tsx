@@ -63,22 +63,20 @@ export const Cart: React.FC = () => {
     setError(null);
 
     try {
-      // 1. Generate Razorpay order
-      const rzpOrder = await api.createRazorpayOrder(totalAmount);
-      const rzpId = rzpOrder?.id || `order_test_${Date.now()}`;
-
-      // 2. Create order on backend with linked Razorpay ID
+      // 1. Create order on backend (server computes prices and total_amount)
       const order = await api.createOrder({
         delivery_address: deliveryAddress,
-        razorpay_order_id: rzpId,
         items: cart.map((c) => ({
           product_id: c.product?.id || c.product_id,
           quantity: c.quantity,
-          price_at_purchase: c.product?.price || 0,
         })),
       });
 
-      // 3. Open Razorpay test gateway
+      // 2. Create Razorpay order bound to order.id
+      const rzpOrder = await api.createRazorpayOrder(order.id);
+      const rzpId = rzpOrder?.id;
+
+      // 3. Open Razorpay gateway
       setPaymentDetails({
         orderId: order.id,
         razorpayOrderId: rzpId,

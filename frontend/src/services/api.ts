@@ -21,6 +21,8 @@ import {
 } from '../types';
 
 const API_BASE = (import.meta as any).env?.VITE_API_URL || 'http://localhost:8000';
+const IS_DEMO_MODE =
+  String((import.meta as any).env?.VITE_DEMO_MODE || 'false').toLowerCase() === 'true';
 
 export const apiClient = axios.create({
   baseURL: `${API_BASE}/api`,
@@ -674,11 +676,14 @@ class MockBackendEngine {
 
   // AUTH
   public login(email: string): { access_token: string; token_type: string; user: User } {
+    if (!IS_DEMO_MODE) {
+      throw new Error('Authentication service unavailable.');
+    }
     const user = this.users.find((u) => u.email.toLowerCase() === email.toLowerCase());
     if (!user) {
-      throw new Error('Invalid email or password. Use one of the pre-configured accounts or register.');
+      throw new Error('Invalid email or password.');
     }
-    const token = `mock-jwt-token-for-${user.id}-${Date.now()}`;
+    const token = `demo-offline-token-${user.id}-${Date.now()}`;
     return { access_token: token, token_type: 'bearer', user };
   }
 
@@ -1405,17 +1410,20 @@ export const api = {
   },
 
   // Orders & Payment
-  async createRazorpayOrder(amount: number) {
+  async createRazorpayOrder(orderId: number) {
     try {
-      const res = await apiClient.post('/payments/create-order', { amount });
+      const res = await apiClient.post('/payments/create-order', { order_id: orderId });
       return res.data;
-    } catch {
-      return {
-        id: `order_test_${Date.now()}`,
-        amount: amount * 100,
-        currency: 'INR',
-        key_id: 'rzp_test_KRISHISETU12345',
-      };
+    } catch (err) {
+      if (IS_DEMO_MODE) {
+        return {
+          id: `order_demo_${orderId}`,
+          amount: 0,
+          currency: 'INR',
+          key_id: 'demo_key',
+        };
+      }
+      throw err;
     }
   },
 
@@ -1449,10 +1457,12 @@ export const api = {
       await apiClient.post('/payments/verify', data);
       mockBackend.updateOrderStatus(data.order_id, 'CONFIRMED', data.razorpay_payment_id);
       return true;
-    } catch {
-      // Backend unavailable or order created in mock
-      mockBackend.updateOrderStatus(data.order_id, 'CONFIRMED', data.razorpay_payment_id);
-      return true;
+    } catch (err) {
+      if (IS_DEMO_MODE) {
+        mockBackend.updateOrderStatus(data.order_id, 'CONFIRMED', data.razorpay_payment_id);
+        return true;
+      }
+      throw err;
     }
   },
 

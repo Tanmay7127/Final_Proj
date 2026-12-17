@@ -24,6 +24,9 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+const IS_DEMO_MODE =
+  String((import.meta as any).env?.VITE_DEMO_MODE || 'false').toLowerCase() === 'true';
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(localStorage.getItem('krishi_token'));
@@ -70,21 +73,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setToken(null);
           }
         } else {
-          const defaultUser: User = {
-            id: 1,
-            name: 'Ramesh Kumar (Farmer & Owner)',
-            email: 'farmer@krishisetu.com',
-            phone: '9876543210',
-            role: 'FARMER',
-            is_equipment_owner: true,
-            location: 'Nashik, Maharashtra',
-            created_at: new Date().toISOString(),
-          };
-          const demoToken = 'mock-jwt-1';
-          localStorage.setItem('krishi_token', demoToken);
-          localStorage.setItem('krishi_user', JSON.stringify(defaultUser));
-          setUser(defaultUser);
-          setToken(demoToken);
+          setUser(null);
+          setToken(null);
         }
       }
       setIsLoading(false);
@@ -135,13 +125,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const quickSwitchUser = async (role: 'FARMER_OWNER' | 'FARMER' | 'VENDOR' | 'ADMIN') => {
+    if (!IS_DEMO_MODE) {
+      throw new Error('Quick switch is only available when VITE_DEMO_MODE is enabled.');
+    }
     const creds: Record<string, { email: string; pass: string }> = {
       FARMER_OWNER: { email: 'farmer@krishisetu.com', pass: 'farmer123' },
       FARMER: { email: 'farmer2@krishisetu.com', pass: 'farmer123' },
       VENDOR: { email: 'vendor@krishisetu.com', pass: 'vendor123' },
       ADMIN: { email: 'admin@krishisetu.com', pass: 'admin123' },
     };
-    const target = creds[role] || { email: 'farmer@krishisetu.com', pass: 'farmer123' };
+    const target = creds[role];
+    if (!target) throw new Error('Unknown demo role');
     await login(target.email, target.pass);
   };
 

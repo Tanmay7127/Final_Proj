@@ -6,14 +6,17 @@ import { Button } from '../components/common/Button';
 import { Input } from '../components/common/Input';
 import { Sprout, Lock, Mail, Zap, UserCheck, AlertCircle, KeyRound, CheckCircle2, ArrowLeft } from 'lucide-react';
 
+const IS_DEMO_MODE =
+  String((import.meta as any).env?.VITE_DEMO_MODE || 'false').toLowerCase() === 'true';
+
 export const Login: React.FC = () => {
   const { login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const from = (location.state as any)?.from?.pathname;
 
-  const [email, setEmail] = useState('farmer@krishisetu.com');
-  const [password, setPassword] = useState('farmer123');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -61,13 +64,8 @@ export const Login: React.FC = () => {
     setResetError(null);
     try {
       const res = await api.forgotPassword(resetEmail.trim());
-      if (res.reset_token) {
-        setResetToken(res.reset_token);
-        setResetStep(2);
-        setResetSuccess('Reset token generated! Enter your new password below.');
-      } else {
-        setResetSuccess(res.message);
-      }
+      setResetStep(2);
+      setResetSuccess(res.message);
     } catch (err: any) {
       setResetError(err.response?.data?.detail || err.message || 'Failed to request reset token.');
     } finally {
@@ -77,8 +75,8 @@ export const Login: React.FC = () => {
 
   const handleConfirmReset = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (newPassword.length < 6) {
-      setResetError('Password must be at least 6 characters long.');
+    if (newPassword.length < 8) {
+      setResetError('Password must be at least 8 characters long.');
       return;
     }
     setIsLoading(true);
@@ -102,6 +100,7 @@ export const Login: React.FC = () => {
   };
 
   const setTestAccount = (testEmail: string) => {
+    if (!IS_DEMO_MODE) return;
     setEmail(testEmail);
     if (testEmail.includes('admin')) {
       setPassword('admin123');

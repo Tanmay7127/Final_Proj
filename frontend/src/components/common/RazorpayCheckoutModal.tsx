@@ -28,13 +28,22 @@ export const RazorpayCheckoutModal: React.FC<RazorpayCheckoutModalProps> = ({
   const [upiId, setUpiId] = useState('farmer@oksbi');
   const [isProcessing, setIsProcessing] = useState(false);
 
+  const isDemoMode =
+    String((import.meta as any).env?.VITE_DEMO_MODE || 'false').toLowerCase() === 'true';
+
   const handleSimulatePayment = (success: boolean) => {
+    if (!isDemoMode) {
+      if (onFailure) {
+        onFailure('Simulated payment is disabled. Configure live Razorpay checkout or enable VITE_DEMO_MODE.');
+      }
+      return;
+    }
     setIsProcessing(true);
     setTimeout(() => {
       setIsProcessing(false);
       if (success) {
-        const paymentId = `pay_test_${Math.random().toString(36).substring(2, 10).toUpperCase()}`;
-        const signature = `rzp_sig_${Math.random().toString(36).substring(2, 16)}`;
+        const paymentId = `pay_demo_${Math.random().toString(36).substring(2, 10).toUpperCase()}`;
+        const signature = `demo_sig_${Math.random().toString(36).substring(2, 16)}`;
         onSuccess({
           razorpay_order_id: orderId,
           razorpay_payment_id: paymentId,
