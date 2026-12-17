@@ -70,7 +70,7 @@ export const EquipmentDetail: React.FC = () => {
     );
   }
 
-  const isFarmer = !user || user.role === 'FARMER';
+  const isFarmer = !user || (user.role === 'FARMER' && user.id !== equipment.owner_id);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
@@ -133,7 +133,7 @@ export const EquipmentDetail: React.FC = () => {
 
             {activeBookings.length === 0 ? (
               <p className="text-xs font-medium text-emerald-700 bg-emerald-50 p-3 rounded-xl border border-emerald-200">
-                ✅ No active bookings currently booked! Your request will receive the immediate 24-hour Confirmation Window.
+                ✅ No active bookings currently booked! Your rental request will be sent to the owner for approval.
               </p>
             ) : (
               <div className="space-y-2">
@@ -252,8 +252,8 @@ export const EquipmentDetail: React.FC = () => {
               </div>
               <ul className="text-[11px] text-amber-800 space-y-1 list-disc list-inside">
                 <li>Non-overlapping requests get immediate confirmation priority.</li>
-                <li>Confirmation window duration: <strong>24 Hours</strong>.</li>
-                <li>If not confirmed in time, the system auto-promotes the next queued request!</li>
+                <li>Requests require owner approval and are subject to available fleet quantity.</li>
+                <li>Join the queue when unavailable; the oldest eligible farmer is notified when capacity opens.</li>
               </ul>
             </div>
 

@@ -85,11 +85,10 @@ export const OrderCard: React.FC<OrderCardProps> = ({ order, onUpdateStatus, isV
               onChange={(e) => onUpdateStatus(order.id, e.target.value as OrderStatus)}
               className="text-xs bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 text-slate-800 font-medium"
             >
-              <option value="PLACED">PLACED</option>
-              <option value="CONFIRMED">CONFIRMED</option>
-              <option value="SHIPPED">SHIPPED</option>
-              <option value="DELIVERED">DELIVERED</option>
-              <option value="CANCELLED">CANCELLED</option>
+              <option value={order.status}>{order.status}</option>
+              {order.status === 'PLACED' && !order.razorpay_order_id && <option value="CANCELLED">CANCELLED</option>}
+              {order.status === 'CONFIRMED' && <option value="SHIPPED">SHIPPED</option>}
+              {order.status === 'SHIPPED' && <option value="DELIVERED">DELIVERED</option>}
             </select>
           </div>
         )}
@@ -99,7 +98,7 @@ export const OrderCard: React.FC<OrderCardProps> = ({ order, onUpdateStatus, isV
             to={`/orders/${order.id}`}
             className="inline-flex items-center gap-1 text-emerald-600 font-bold hover:text-emerald-700"
           >
-            <span>View Receipt & Invoice</span>
+            <span>View order details</span>
             <ChevronRight className="w-4 h-4" />
           </Link>
         )}

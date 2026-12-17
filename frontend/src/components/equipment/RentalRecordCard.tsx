@@ -33,7 +33,7 @@ export const RentalRecordCard: React.FC<RentalRecordCardProps> = ({
   const [showPayments, setShowPayments] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [isRazorpayOpen, setIsRazorpayOpen] = useState(false);
-  const [paymentMethod, setPaymentMethod] = useState<'RAZORPAY' | 'CASH'>('RAZORPAY');
+  const [gateway, setGateway] = useState<{id: string; amount: number; key_id: string} | null>(null);
 
   const handleStatusChange = async (newStatus: string) => {
     setIsProcessing(true);
@@ -48,70 +48,27 @@ export const RentalRecordCard: React.FC<RentalRecordCardProps> = ({
   };
 
   const handlePayRent = async () => {
-    if (paymentMethod === 'RAZORPAY') {
-      setShowPaymentModal(false);
-      setIsRazorpayOpen(true);
-      return;
-    }
-
     setIsProcessing(true);
     try {
-      await api.createRentalPayment({
-        rental_id: rental.rental_id,
-        amount: Number(rental.total_amount),
-        payment_method: 'CASH_ON_DELIVERY',
-        payment_status: 'successful',
-        transaction_reference: `CASH-${rental.rental_id}-${Date.now()}`,
-      });
-      alert('Payment recorded as Cash on Delivery with Machinery Owner!');
-      setShowPaymentModal(false);
-      onRefresh();
-    } catch (err: any) {
-      alert(err.response?.data?.detail || err.message || 'Payment recording failed.');
-    } finally {
-      setIsProcessing(false);
-    }
+      if (isOwnerView) {
+        const records = await api.getRentalPayments(rental.rental_id);
+        const balance = Number(rental.total_amount) - records.filter(p => p.payment_status === 'successful').reduce((n,p) => n + Number(p.amount), 0);
+        if (balance <= 0) throw new Error('Rental is already paid.');
+        await api.createRentalPayment({rental_id: rental.rental_id, amount: balance, payment_method: 'CASH'});
+        setShowPaymentModal(false); onRefresh();
+      } else {
+        setGateway(await api.createRentalGatewayOrder(rental.rental_id));
+        setShowPaymentModal(false); setIsRazorpayOpen(true);
+      }
+    } catch (err: any) { alert(err.response?.data?.detail || err.message); }
+    finally { setIsProcessing(false); }
   };
 
-  const handleRazorpaySuccess = async (data: {
-    razorpay_order_id: string;
-    razorpay_payment_id: string;
-    razorpay_signature: string;
-  }) => {
-    setIsProcessing(true);
+  const handleRazorpaySuccess = async (data: {razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string}) => {
     try {
-      const paymentRes = await api.createRentalPayment({
-        rental_id: rental.rental_id,
-        amount: Number(rental.total_amount),
-        payment_method: 'RAZORPAY',
-        payment_status: 'successful',
-        transaction_reference: data.razorpay_payment_id,
-      });
-      alert(`Payment confirmed! Reference: ${paymentRes.transaction_reference}`);
-      setIsRazorpayOpen(false);
-      onRefresh();
-    } catch (err: any) {
-      alert(err.response?.data?.detail || err.message || 'Failed saving payment record.');
-    } finally {
-      setIsProcessing(false);
-    }
-  };
-
-  const handleRazorpayFailure = async (errorMsg: string) => {
-    try {
-      await api.createRentalPayment({
-        rental_id: rental.rental_id,
-        amount: Number(rental.total_amount),
-        payment_method: 'RAZORPAY',
-        payment_status: 'failed',
-        transaction_reference: `FAILED-RENT-${rental.rental_id}-${Date.now()}`,
-      });
-      alert(`Online payment failed: ${errorMsg}. A failed payment record has been logged.`);
-      setIsRazorpayOpen(false);
-      onRefresh();
-    } catch (err: any) {
-      alert('Payment cancelled / failed.');
-    }
+      await api.verifyRentalPayment(rental.rental_id, data);
+      setIsRazorpayOpen(false); onRefresh();
+    } catch (err: any) { alert(err.response?.data?.detail || err.message); }
   };
 
   const loadPayments = async () => {
@@ -299,14 +256,14 @@ export const RentalRecordCard: React.FC<RentalRecordCardProps> = ({
           )}
 
           {/* Farmer Actions */}
-          {!isOwnerView && rental.rental_status === 'approved' && (
+          {['approved', 'active', 'completed'].includes(rental.rental_status) && (
             <Button
               size="sm"
               variant="success"
               onClick={() => setShowPaymentModal(true)}
               leftIcon={<CreditCard className="w-4 h-4" />}
             >
-              Pay Rent (₹{Number(rental.total_amount).toLocaleString('en-IN')})
+              {isOwnerView ? 'Confirm cash received' : 'Pay Rent'}
             </Button>
           )}
 
@@ -345,33 +302,7 @@ export const RentalRecordCard: React.FC<RentalRecordCardProps> = ({
               </span>
             </div>
 
-            <div className="space-y-2 text-xs font-semibold text-slate-700">
-              <label className="block">Select Payment Option:</label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('RAZORPAY')}
-                  className={`p-3 rounded-xl border text-center transition cursor-pointer ${
-                    paymentMethod === 'RAZORPAY'
-                      ? 'border-emerald-600 bg-emerald-50 text-emerald-900 font-bold'
-                      : 'border-slate-200 bg-white'
-                  }`}
-                >
-                  Razorpay / UPI / Cards
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('CASH')}
-                  className={`p-3 rounded-xl border text-center transition cursor-pointer ${
-                    paymentMethod === 'CASH'
-                      ? 'border-emerald-600 bg-emerald-50 text-emerald-900 font-bold'
-                      : 'border-slate-200 bg-white'
-                  }`}
-                >
-                  Cash on Delivery
-                </button>
-              </div>
-            </div>
+            <p className="text-sm">{isOwnerView ? 'Confirm only after receiving the cash.' : 'Pay online through Razorpay, or arrange cash directly with the owner.'}</p>
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
               <Button
@@ -388,21 +319,22 @@ export const RentalRecordCard: React.FC<RentalRecordCardProps> = ({
                 onClick={handlePayRent}
                 leftIcon={<ShieldCheck className="w-4 h-4" />}
               >
-                Confirm & Pay
+                {isOwnerView ? "Confirm received" : "Continue to payment"}
               </Button>
             </div>
           </div>
         </div>
       )}
       {/* Razorpay Gateway Modal */}
-      {isRazorpayOpen && (
+      {isRazorpayOpen && gateway && (
         <RazorpayCheckoutModal
           isOpen={isRazorpayOpen}
-          amount={Number(rental.total_amount)}
-          orderId={`RENT_ORD_${rental.rental_id}_${Date.now()}`}
+          amount={gateway.amount / 100}
+          orderId={gateway.id}
+          keyId={gateway.key_id}
           onClose={() => setIsRazorpayOpen(false)}
           onSuccess={handleRazorpaySuccess}
-          onFailure={handleRazorpayFailure}
+          onFailure={msg => alert(msg)}
         />
       )}
     </div>

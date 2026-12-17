@@ -60,6 +60,14 @@ class Settings(BaseSettings):
     RAZORPAY_KEY_ID: str = os.getenv("RAZORPAY_KEY_ID", "")
     RAZORPAY_KEY_SECRET: str = os.getenv("RAZORPAY_KEY_SECRET", "")
 
+    ENABLE_SCHEDULER: bool = True
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM: str = ""
+    SMTP_STARTTLS: bool = True
+
     # FCFS Rental Window Rules
     BOOKING_CONFIRMATION_HOURS: int = int(os.getenv("BOOKING_CONFIRMATION_HOURS", "24"))
 

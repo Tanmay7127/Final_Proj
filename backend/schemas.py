@@ -1,6 +1,6 @@
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 from typing import Optional, List
-from datetime import datetime, date
+from datetime import datetime, date, timezone
 from decimal import Decimal
 from backend.models import UserRole, ProductCategory, EquipmentType, RateUnit, BookingStatus, OrderStatus
 
@@ -46,9 +46,16 @@ class UserResponse(UserBase):
         from_attributes = True
 
 class UserUpdate(BaseModel):
-    name: Optional[str] = Field(default=None, max_length=255)
-    phone: Optional[str] = Field(default=None, max_length=30)
-    location: Optional[str] = Field(default=None, max_length=255)
+    name: Optional[str] = Field(default=None, min_length=2, max_length=255)
+    phone: Optional[str] = Field(default=None, min_length=10, max_length=30)
+    location: Optional[str] = Field(default=None, min_length=2, max_length=255)
+
+    @field_validator("phone")
+    @classmethod
+    def validate_phone(cls, value):
+        if value is not None and sum(c.isdigit() for c in value) < 10:
+            raise ValueError("Phone number must contain at least 10 digits.")
+        return value
     is_equipment_owner: Optional[bool] = None
     current_password: Optional[str] = None
     password: Optional[str] = Field(default=None, min_length=8, max_length=128)
@@ -74,7 +81,7 @@ class ProductBase(BaseModel):
     name: str = Field(..., min_length=2, max_length=255)
     category: ProductCategory
     description: str = Field(..., min_length=1, max_length=5000)
-    price: float = Field(..., gt=0)
+    price: float = Field(..., gt=0, allow_inf_nan=False)
     stock: int = Field(..., ge=0)
     availability_status: Optional[str] = Field(default="IN_STOCK", max_length=50)
     image_url: str = Field(..., min_length=1, max_length=500)
@@ -86,7 +93,7 @@ class ProductUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=2, max_length=255)
     category: Optional[ProductCategory] = None
     description: Optional[str] = Field(default=None, min_length=1, max_length=5000)
-    price: Optional[float] = Field(default=None, gt=0)
+    price: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
     stock: Optional[int] = Field(default=None, ge=0)
     availability_status: Optional[str] = Field(default=None, max_length=50)
     image_url: Optional[str] = Field(default=None, min_length=1, max_length=500)
@@ -169,7 +176,7 @@ class EquipmentBase(BaseModel):
     type: EquipmentType
     description: str = Field(..., min_length=1, max_length=5000)
     specifications: str = Field(..., min_length=1, max_length=5000)
-    rate: float = Field(..., gt=0)
+    rate: float = Field(..., gt=0, allow_inf_nan=False)
     rate_unit: RateUnit
     location: str = Field(..., min_length=2, max_length=255)
     stock_quantity: Optional[int] = Field(default=1, ge=0)
@@ -185,7 +192,7 @@ class EquipmentUpdate(BaseModel):
     type: Optional[EquipmentType] = None
     description: Optional[str] = Field(default=None, min_length=1, max_length=5000)
     specifications: Optional[str] = Field(default=None, min_length=1, max_length=5000)
-    rate: Optional[float] = Field(default=None, gt=0)
+    rate: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
     rate_unit: Optional[RateUnit] = None
     location: Optional[str] = Field(default=None, min_length=2, max_length=255)
     stock_quantity: Optional[int] = Field(default=None, ge=0)
@@ -213,6 +220,9 @@ class BookingCreate(BaseModel):
 
     @model_validator(mode="after")
     def validate_dates(self):
+        # Database uses naive UTC timestamps; normalize offset-bearing clients.
+        self.start_date = self.start_date.astimezone(timezone.utc).replace(tzinfo=None) if self.start_date.tzinfo else self.start_date
+        self.end_date = self.end_date.astimezone(timezone.utc).replace(tzinfo=None) if self.end_date.tzinfo else self.end_date
         if self.start_date >= self.end_date:
             raise ValueError("start_date must be strictly before end_date.")
         return self
@@ -268,7 +278,7 @@ class EquipmentListingBase(BaseModel):
     category: str = Field(..., min_length=1, max_length=100)
     description: Optional[str] = Field(default=None, max_length=5000)
     specifications: Optional[str] = Field(default=None, max_length=5000)
-    price_per_day: float = Field(..., gt=0)
+    price_per_day: float = Field(..., gt=0, le=99999999.99, allow_inf_nan=False)
     total_quantity: int = Field(..., ge=1)
     location: Optional[str] = Field(default=None, max_length=255)
     listing_status: Optional[str] = Field(default="active", max_length=50)
@@ -283,7 +293,7 @@ class EquipmentListingUpdate(BaseModel):
     category: Optional[str] = Field(default=None, min_length=1, max_length=100)
     description: Optional[str] = Field(default=None, max_length=5000)
     specifications: Optional[str] = Field(default=None, max_length=5000)
-    price_per_day: Optional[float] = Field(default=None, gt=0)
+    price_per_day: Optional[float] = Field(default=None, gt=0, le=99999999.99, allow_inf_nan=False)
     total_quantity: Optional[int] = Field(default=None, ge=1)
     location: Optional[str] = Field(default=None, max_length=255)
     listing_status: Optional[str] = Field(default=None, max_length=50)
@@ -311,8 +321,8 @@ class RentalRecordCreate(BaseModel):
 
     @model_validator(mode="after")
     def validate_dates(self):
-        if self.rental_start_date >= self.rental_end_date:
-            raise ValueError("rental_start_date must be strictly before rental_end_date.")
+        if self.rental_start_date > self.rental_end_date:
+            raise ValueError("rental_start_date must be on or before rental_end_date.")
         return self
 
 class RentalRecordUpdateStatus(BaseModel):
@@ -340,10 +350,10 @@ class RentalRecordResponse(BaseModel):
 # 3. Rental Payments Schemas
 class RentalPaymentCreate(BaseModel):
     rental_id: int
-    amount: float
-    payment_method: str = "CASH"
+    amount: float = Field(..., gt=0, le=99999999.99, allow_inf_nan=False)
+    payment_method: str = Field(default="CASH", max_length=50)
     payment_status: Optional[str] = "successful"
-    transaction_reference: Optional[str] = None
+    transaction_reference: Optional[str] = Field(default=None, max_length=255)
 
 class RentalPaymentResponse(BaseModel):
     payment_id: int
@@ -367,8 +377,8 @@ class RentalQueueCreate(BaseModel):
 
     @model_validator(mode="after")
     def validate_dates(self):
-        if self.requested_start_date >= self.requested_end_date:
-            raise ValueError("requested_start_date must be strictly before requested_end_date.")
+        if self.requested_start_date > self.requested_end_date:
+            raise ValueError("requested_start_date must be on or before requested_end_date.")
         return self
 
 class RentalQueueResponse(BaseModel):

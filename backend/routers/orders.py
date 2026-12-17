@@ -14,12 +14,14 @@ from backend.schemas import (
 )
 from backend.auth import get_current_user, require_roles
 from backend.routers.products import format_product_response
+from backend.locking import lock_row
+from decimal import Decimal
 
 router = APIRouter(prefix="/api", tags=["Cart & Orders"])
 
 ALLOWED_ORDER_TRANSITIONS = {
-    OrderStatus.PLACED: {OrderStatus.CONFIRMED, OrderStatus.CANCELLED},
-    OrderStatus.CONFIRMED: {OrderStatus.SHIPPED, OrderStatus.CANCELLED},
+    OrderStatus.PLACED: {OrderStatus.CANCELLED},
+    OrderStatus.CONFIRMED: {OrderStatus.SHIPPED},
     OrderStatus.SHIPPED: {OrderStatus.DELIVERED},
     OrderStatus.DELIVERED: set(),
     OrderStatus.CANCELLED: set(),
@@ -76,16 +78,17 @@ def format_order_response(o: Order) -> OrderResponse:
 
 # Cart Endpoints
 @router.get("/cart", response_model=List[CartItemResponse])
-def get_cart(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def get_cart(current_user: User = Depends(require_roles([UserRole.FARMER])), db: Session = Depends(get_db)):
     items = db.query(CartItem).filter(CartItem.farmer_id == current_user.id).all()
     return [format_cart_item(i) for i in items if i.product]
 
 @router.post("/cart", response_model=CartItemResponse, status_code=status.HTTP_201_CREATED)
 def add_to_cart(
     item_in: CartItemCreate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles([UserRole.FARMER])),
     db: Session = Depends(get_db),
 ):
+    lock_row(db, User, User.id, current_user.id)
     product = db.query(Product).filter(Product.id == item_in.product_id).first()
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
@@ -117,9 +120,10 @@ def add_to_cart(
 def update_cart_item(
     id: int,
     item_update: CartItemUpdate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles([UserRole.FARMER])),
     db: Session = Depends(get_db),
 ):
+    lock_row(db, User, User.id, current_user.id)
     item = (
         db.query(CartItem)
         .filter(
@@ -146,9 +150,10 @@ def update_cart_item(
 
 @router.delete("/cart", status_code=status.HTTP_204_NO_CONTENT)
 def clear_cart(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles([UserRole.FARMER])),
     db: Session = Depends(get_db),
 ):
+    lock_row(db, User, User.id, current_user.id)
     db.query(CartItem).filter(CartItem.farmer_id == current_user.id).delete()
     db.commit()
     return None
@@ -156,9 +161,10 @@ def clear_cart(
 @router.delete("/cart/{id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_cart_item(
     id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles([UserRole.FARMER])),
     db: Session = Depends(get_db),
 ):
+    lock_row(db, User, User.id, current_user.id)
     item = db.query(CartItem).filter(CartItem.id == id, CartItem.farmer_id == current_user.id).first()
     if item:
         db.delete(item)
@@ -169,9 +175,10 @@ def delete_cart_item(
 @router.post("/orders", response_model=OrderResponse, status_code=status.HTTP_201_CREATED)
 def create_order(
     order_in: OrderCreate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles([UserRole.FARMER])),
     db: Session = Depends(get_db),
 ):
+    lock_row(db, User, User.id, current_user.id)
     cart_items = db.query(CartItem).filter(CartItem.farmer_id == current_user.id).all()
 
     if order_in.items is not None:
@@ -203,7 +210,7 @@ def create_order(
         products_map = {p.id: p for p in locked_products}
 
         order_items_data = []
-        total_amount = 0.0
+        total_amount = Decimal("0")
 
         for pid in product_ids:
             product = products_map.get(pid)
@@ -215,11 +222,11 @@ def create_order(
                     status_code=400,
                     detail=f"Insufficient stock for '{product.name}'. Available: {product.stock}, requested: {qty}.",
                 )
-            unit_price = float(product.price)
+            unit_price = Decimal(str(product.price)).quantize(Decimal("0.01"))
             total_amount += unit_price * qty
             order_items_data.append((product, qty, unit_price))
 
-        total_amount = round(total_amount, 2)
+        total_amount = float(total_amount)
 
         db_order = Order(
             farmer_id=current_user.id,
@@ -253,13 +260,17 @@ def create_order(
                 order_id=db_order.id,
                 product_id=product.id,
                 quantity=qty,
-                price_at_purchase=price,
+                price_at_purchase=float(price),
             )
             db.add(oi)
 
-        # Clear user's cart
+        # Remove purchased quantities only; preserve unrelated cart items.
         for item in cart_items:
-            db.delete(item)
+            qty = qty_by_product.get(item.product_id, 0)
+            if qty >= item.quantity:
+                db.delete(item)
+            elif qty:
+                item.quantity -= qty
 
         db.commit()
         db.refresh(db_order)
@@ -325,14 +336,16 @@ def get_order_by_id(
 def update_order_status(
     id: int,
     status_update: OrderUpdateStatus,
-    current_user: User = Depends(require_roles([UserRole.VENDOR, UserRole.ADMIN])),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    order = db.query(Order).filter(Order.id == id).first()
+    order = lock_row(db, Order, Order.id, id)
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
-    if current_user.role == UserRole.VENDOR and not _vendor_owns_item_in_order(order, current_user.id):
+    if current_user.role == UserRole.FARMER and (order.farmer_id != current_user.id or status_update.status != OrderStatus.CANCELLED):
+        raise HTTPException(status_code=403, detail="Farmers can only cancel their own unpaid orders.")
+    if current_user.role == UserRole.VENDOR and not all(oi.product and oi.product.vendor_id == current_user.id for oi in order.items):
         raise HTTPException(status_code=403, detail="Not authorized to update this order")
 
     new_status = status_update.status
@@ -344,6 +357,8 @@ def update_order_status(
         )
 
     if new_status == OrderStatus.CANCELLED:
+        if order.razorpay_payment_id or order.razorpay_order_id:
+            raise HTTPException(status_code=409, detail="Orders with a payment session require payment reconciliation before cancellation.")
         product_ids = sorted({oi.product_id for oi in order.items})
         if product_ids:
             locked_products = (

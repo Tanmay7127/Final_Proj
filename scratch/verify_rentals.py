@@ -1,3 +1,6 @@
+# Archived diagnostic; use the isolated backend/tests suite instead.
+raise SystemExit("Archived diagnostic disabled. Run python -m pytest from the repository root.")
+
 import sys
 sys.path.insert(0, '.')
 from backend.database import engine

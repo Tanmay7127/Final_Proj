@@ -2,8 +2,8 @@ services:
   - type: web
     name: krishisetu-backend
     runtime: python
-    buildCommand: pip install -r backend/requirements.txt && alembic -c backend/alembic.ini upgrade head
-    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: alembic -c backend/alembic.ini upgrade head && uvicorn backend.main:app --host 0.0.0.0 --port $PORT
     envVars:
       - key: DATABASE_URL
         fromDatabase:
@@ -15,6 +15,10 @@ services:
         value: "https://krishisetu.vercel.app"
       - key: DEMO_MODE
         value: "false"
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
       - key: BOOKING_CONFIRMATION_HOURS
         value: "24"
 

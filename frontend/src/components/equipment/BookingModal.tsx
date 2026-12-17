@@ -63,8 +63,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         const res = await api.checkEquipmentAvailability(equipment.id, startDate, endDate);
         setAvailableQty(res.available_quantity);
       } catch {
-        // Fallback to stock quantity
-        setAvailableQty(equipment.stock_quantity ?? 1);
+        setAvailableQty(null);
+        setError("Could not check availability. Try again.");
       } finally {
         setIsCheckingAvail(false);
       }
@@ -79,7 +79,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       (new Date(endDate).getTime() - new Date(startDate).getTime()) / (1000 * 60 * 60 * 24)
     ) + 1
   );
-  const totalAmount = Math.round(Number(equipment.rate) * daysDuration * quantity);
+  const totalAmount = Math.round(Number(equipment.rate) * daysDuration * quantity * 100) / 100;
 
   const isAvailable = availableQty !== null && availableQty >= quantity;
 

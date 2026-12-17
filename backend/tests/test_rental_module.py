@@ -1,64 +1,28 @@
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
-if hasattr(sys.stdout, "reconfigure"):
-    sys.stdout.reconfigure(line_buffering=True)
-
 from datetime import date, timedelta
-from fastapi.testclient import TestClient
-from backend.main import app
-from backend.database import SessionLocal
 from backend.models import User, UserRole, EquipmentListing, RentalRecord, RentalPayment, RentalQueue
-from backend.auth import create_access_token
+from backend.auth import create_access_token, get_password_hash
 
-def test_full_rental_module():
-    # 1. Setup test users: Owner 1, Owner 2, Farmer 1, Farmer 2
-    with SessionLocal() as db:
-        owner1 = db.query(User).filter(User.email == "farmer@krishisetu.com").first()
-        farmer1 = db.query(User).filter(User.email == "farmer2@krishisetu.com").first()
-        
-        owner2 = db.query(User).filter(User.email == "owner2@krishisetu.com").first()
-        if not owner2:
-            owner2 = User(
-                name="Sanjay Patil (Owner 2)",
-                email="owner2@krishisetu.com",
-                hashed_password="demo",
-                phone="9876500002",
-                role=UserRole.FARMER,
-                is_equipment_owner=True,
-                location="Pune, Maharashtra",
-            )
-            db.add(owner2)
-            db.commit()
-            db.refresh(owner2)
-
-        farmer2 = db.query(User).filter(User.email == "farmer3@krishisetu.com").first()
-        if not farmer2:
-            farmer2 = User(
-                name="Deepak More (Farmer 3)",
-                email="farmer3@krishisetu.com",
-                hashed_password="demo",
-                phone="9876500003",
-                role=UserRole.FARMER,
-                is_equipment_owner=False,
-                location="Satara, Maharashtra",
-            )
-            db.add(farmer2)
-            db.commit()
-            db.refresh(farmer2)
-
-        owner1_id = owner1.id
-        token_owner1 = create_access_token({"sub": str(owner1.id), "role": owner1.role.value})
-        token_owner2 = create_access_token({"sub": str(owner2.id), "role": owner2.role.value})
-        token_farmer1 = create_access_token({"sub": str(farmer1.id), "role": farmer1.role.value})
-        token_farmer2 = create_access_token({"sub": str(farmer2.id), "role": farmer2.role.value})
+def test_full_rental_module(client, db_session):
+    db, _ = db_session
+    users = []
+    for i in range(4):
+        user = User(name=f"Rental User {i}", email=f"rental{i}@example.com",
+                    hashed_password=get_password_hash("StrongPassword123"), phone="9876500000",
+                    role=UserRole.FARMER, is_equipment_owner=i < 2, location="Nashik")
+        db.add(user)
+        users.append(user)
+    db.commit()
+    owner1, owner2, farmer1, farmer2 = users
+    owner1_id = owner1.id
+    token_owner1, token_owner2, token_farmer1, token_farmer2 = [
+        create_access_token({"sub": str(user.id)}) for user in users
+    ]
 
     headers_owner1 = {"Authorization": f"Bearer {token_owner1}"}
     headers_owner2 = {"Authorization": f"Bearer {token_owner2}"}
     headers_farmer1 = {"Authorization": f"Bearer {token_farmer1}"}
     headers_farmer2 = {"Authorization": f"Bearer {token_farmer2}"}
 
-    client = TestClient(app)
 
     print("\n--- TEST SCENARIO 1: Owner creates an equipment listing ---")
     listing_payload = {
@@ -135,10 +99,12 @@ def test_full_rental_module():
     payment_payload = {
         "rental_id": rental1_id,
         "amount": 3600.0,
-        "payment_method": "RAZORPAY",
+        "payment_method": "CASH",
         "transaction_reference": f"pay_test_{listing_id}_{rental1_id}"
     }
     res = client.post("/api/rentals/payments", json=payment_payload, headers=headers_farmer1)
+    assert res.status_code == 403
+    res = client.post("/api/rentals/payments", json=payment_payload, headers=headers_owner1)
     assert res.status_code == 201
     payment_data = res.json()
     payment_id = payment_data["payment_id"]
@@ -188,16 +154,3 @@ def test_full_rental_module():
     res = client.delete(f"/api/rentals/listings/{listing_id}", headers=headers_owner1)
     assert res.status_code == 200
     print("[PASS] Safe deactivation executed successfully:", res.json())
-
-    # Clean up test rows
-    with SessionLocal() as db:
-        db.query(RentalPayment).filter(RentalPayment.rental_id == rental1_id).delete()
-        db.query(RentalQueue).filter(RentalQueue.listing_id == listing_id).delete()
-        db.query(RentalRecord).filter(RentalRecord.listing_id == listing_id).delete()
-        db.query(EquipmentListing).filter(EquipmentListing.listing_id == listing_id).delete()
-        db.commit()
-
-    print("\n>>> ALL 14 TEST SCENARIOS PASSED WITH 100% SUCCESS! <<<")
-
-if __name__ == "__main__":
-    test_full_rental_module()

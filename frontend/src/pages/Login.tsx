@@ -6,8 +6,7 @@ import { Button } from '../components/common/Button';
 import { Input } from '../components/common/Input';
 import { Sprout, Lock, Mail, Zap, UserCheck, AlertCircle, KeyRound, CheckCircle2, ArrowLeft } from 'lucide-react';
 
-const IS_DEMO_MODE =
-  String((import.meta as any).env?.VITE_DEMO_MODE || 'false').toLowerCase() === 'true';
+
 
 export const Login: React.FC = () => {
   const { login } = useAuth();
@@ -99,18 +98,6 @@ export const Login: React.FC = () => {
     }
   };
 
-  const setTestAccount = (testEmail: string) => {
-    if (!IS_DEMO_MODE) return;
-    setEmail(testEmail);
-    if (testEmail.includes('admin')) {
-      setPassword('admin123');
-    } else if (testEmail.includes('vendor')) {
-      setPassword('vendor123');
-    } else {
-      setPassword('farmer123');
-    }
-  };
-
   return (
     <div className="min-h-[80vh] flex items-center justify-center py-12 px-4 sm:px-6 lg:px-8">
       <div className="max-w-md w-full space-y-6">
@@ -131,67 +118,6 @@ export const Login: React.FC = () => {
 
         {!isForgotPassword ? (
           <>
-            {/* Pre-Configured Test Profiles */}
-            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs text-slate-700">
-              <div className="flex items-center gap-1.5 font-semibold mb-2 text-slate-800">
-                <UserCheck className="w-4 h-4 text-emerald-700" />
-                <span>Pre-Configured Test Profiles:</span>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setTestAccount('farmer@krishisetu.com')}
-                  className={`p-2 rounded-lg text-left border text-xs transition cursor-pointer ${
-                    email === 'farmer@krishisetu.com'
-                      ? 'bg-white border-slate-900 shadow-2xs font-semibold'
-                      : 'bg-white border-slate-200 hover:border-slate-300'
-                  }`}
-                >
-                  <span className="block font-semibold text-slate-900">Ramesh (Owner)</span>
-                  <span className="text-[10px] text-slate-500">Farmer + Equipment</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setTestAccount('farmer2@krishisetu.com')}
-                  className={`p-2 rounded-lg text-left border text-xs transition cursor-pointer ${
-                    email === 'farmer2@krishisetu.com'
-                      ? 'bg-white border-slate-900 shadow-2xs font-semibold'
-                      : 'bg-white border-slate-200 hover:border-slate-300'
-                  }`}
-                >
-                  <span className="block font-semibold text-slate-900">Suresh (Farmer)</span>
-                  <span className="text-[10px] text-slate-500">Rental Renter</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setTestAccount('vendor@krishisetu.com')}
-                  className={`p-2 rounded-lg text-left border text-xs transition cursor-pointer ${
-                    email === 'vendor@krishisetu.com'
-                      ? 'bg-white border-slate-900 shadow-2xs font-semibold'
-                      : 'bg-white border-slate-200 hover:border-slate-300'
-                  }`}
-                >
-                  <span className="block font-semibold text-slate-900">AgriCorp Chemicals</span>
-                  <span className="text-[10px] text-slate-500">Vendor Catalog</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setTestAccount('admin@krishisetu.com')}
-                  className={`p-2 rounded-lg text-left border text-xs transition cursor-pointer ${
-                    email === 'admin@krishisetu.com'
-                      ? 'bg-white border-slate-900 shadow-2xs font-semibold'
-                      : 'bg-white border-slate-200 hover:border-slate-300'
-                  }`}
-                >
-                  <span className="block font-semibold text-slate-900">KrishiSetu Operations</span>
-                  <span className="text-[10px] text-slate-500">Platform Admin</span>
-                </button>
-              </div>
-            </div>
-
             {/* Login Form */}
             <form onSubmit={handleSubmit} className="bg-white p-6 rounded-2xl border border-slate-200 shadow-2xs space-y-4">
               {error && (

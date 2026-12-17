@@ -25,13 +25,12 @@ import { Notification } from '../../types';
 import { api } from '../../services/api';
 
 export const Navbar: React.FC = () => {
-  const { user, isAuthenticated, isBackendConnected, logout, quickSwitchUser } = useAuth();
+  const { user, isAuthenticated, isBackendConnected, logout } = useAuth();
   const { itemCount } = useCart();
   const navigate = useNavigate();
   const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
-  const [quickSwitchOpen, setQuickSwitchOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -94,90 +93,7 @@ export const Navbar: React.FC = () => {
             </span>
           </div>
 
-          {/* Discreet Persona Switcher */}
-          <div className="relative flex items-center gap-2.5">
-
-            <span className="text-[11px] text-slate-500 hidden md:inline">Current View:</span>
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setQuickSwitchOpen(!quickSwitchOpen)}
-                className="inline-flex items-center gap-1.5 bg-white hover:bg-slate-50 text-slate-800 px-2 py-0.5 rounded border border-slate-300 text-[11px] font-medium transition cursor-pointer"
-                title="Switch between Farmer, Equipment Owner, Vendor, and Admin view"
-              >
-                <UserCheck className="w-3 h-3 text-emerald-700" />
-                <span className="text-slate-900 font-semibold">
-                  {user?.role === 'ADMIN'
-                    ? 'Administrator'
-                    : user?.role === 'VENDOR'
-                    ? 'Agro Vendor'
-                    : user?.is_equipment_owner
-                    ? 'Farmer & Machinery Owner'
-                    : 'Farmer (Buyer/Renter)'}
-                </span>
-                <ChevronDown className="w-3 h-3 text-slate-500" />
-              </button>
-
-              {quickSwitchOpen && (
-                <div
-                  className="absolute right-0 mt-1 w-64 bg-white rounded-lg shadow-lg border border-slate-200 py-1.5 z-50 text-slate-800"
-                  onClick={() => setQuickSwitchOpen(false)}
-                >
-                  <div className="px-3 py-1 text-[10px] font-bold text-slate-400 uppercase tracking-wider border-b border-slate-100">
-                    Switch Active Account
-                  </div>
-                  <button
-                    onClick={() => quickSwitchUser('FARMER_OWNER')}
-                    className="w-full text-left px-3 py-2 text-xs hover:bg-slate-50 flex items-center justify-between cursor-pointer"
-                  >
-                    <div>
-                      <p className="font-semibold text-slate-900">Ramesh Kumar</p>
-                      <p className="text-[10px] text-slate-500">Farmer & Equipment Owner (Nashik)</p>
-                    </div>
-                    <span className="text-[10px] bg-slate-100 text-slate-700 border border-slate-200 px-1.5 py-0.5 rounded">
-                      Owner
-                    </span>
-                  </button>
-                  <button
-                    onClick={() => quickSwitchUser('FARMER')}
-                    className="w-full text-left px-3 py-2 text-xs hover:bg-slate-50 flex items-center justify-between cursor-pointer"
-                  >
-                    <div>
-                      <p className="font-semibold text-slate-900">Suresh Patil</p>
-                      <p className="text-[10px] text-slate-500">Farmer (Pune)</p>
-                    </div>
-                    <span className="text-[10px] bg-slate-100 text-slate-700 border border-slate-200 px-1.5 py-0.5 rounded">
-                      Buyer/Renter
-                    </span>
-                  </button>
-                  <button
-                    onClick={() => quickSwitchUser('VENDOR')}
-                    className="w-full text-left px-3 py-2 text-xs hover:bg-slate-50 flex items-center justify-between cursor-pointer"
-                  >
-                    <div>
-                      <p className="font-semibold text-slate-900">Kisan Agro Krishi Kendra</p>
-                      <p className="text-[10px] text-slate-500">Verified Input Vendor (Nagpur)</p>
-                    </div>
-                    <span className="text-[10px] bg-slate-100 text-slate-700 border border-slate-200 px-1.5 py-0.5 rounded">
-                      Vendor
-                    </span>
-                  </button>
-                  <button
-                    onClick={() => quickSwitchUser('ADMIN')}
-                    className="w-full text-left px-3 py-2 text-xs hover:bg-slate-50 flex items-center justify-between cursor-pointer"
-                  >
-                    <div>
-                      <p className="font-semibold text-slate-900">KrishiSetu Operations</p>
-                      <p className="text-[10px] text-slate-500">Platform Governance & Audit</p>
-                    </div>
-                    <span className="text-[10px] bg-slate-100 text-slate-700 border border-slate-200 px-1.5 py-0.5 rounded">
-                      Admin
-                    </span>
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
+          <span className="text-xs font-semibold text-slate-700">{user ? user.role : 'Guest'}</span>
         </div>
       </div>
 

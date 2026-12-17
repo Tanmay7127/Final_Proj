@@ -38,8 +38,8 @@ export const Register: React.FC = () => {
       setError('Please provide a valid 10-digit phone number.');
       return;
     }
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters long.');
+    if (password.trim().length < 8) {
+      setError('Password must be at least 8 characters long.');
       return;
     }
     if (!location.trim()) {
@@ -189,7 +189,7 @@ export const Register: React.FC = () => {
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="At least 6 characters"
+              placeholder="At least 8 characters"
             />
           </div>
 

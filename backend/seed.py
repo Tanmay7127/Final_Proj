@@ -1,4 +1,5 @@
 import argparse
+import secrets
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -20,19 +21,18 @@ from backend.models import (
 from backend.auth import get_password_hash
 
 def seed(force: bool = False):
-    if not settings.DEMO_MODE and not force:
-        raise RuntimeError(
-            "Refusing to run seed when DEMO_MODE is false. Pass --force to override."
-        )
+    if not settings.DEMO_MODE or not settings.DATABASE_URL.startswith("sqlite:"):
+        raise RuntimeError("Refusing to seed: DEMO_MODE=true and a local SQLite database are required.")
     db = SessionLocal()
 
     try:
         print("[Krishisetu DB] Seeding full agricultural catalog...")
 
         # 1. Ensure Users exist
-        def get_or_create_user(email, name, role, is_owner, phone, location, password):
+        def get_or_create_user(email, name, role, is_owner, phone, location):
             u = db.query(User).filter(User.email == email).first()
             if not u:
+                password = secrets.token_urlsafe(18)
                 u = User(
                     name=name,
                     email=email,
@@ -45,35 +45,36 @@ def seed(force: bool = False):
                 db.add(u)
                 db.commit()
                 db.refresh(u)
+                print(f"Local demo account: {email} / {password}")
             return u
 
         farmer1 = get_or_create_user(
             "farmer@krishisetu.com", "Ramesh Kumar (Farmer & Owner)",
-            UserRole.FARMER, True, "9876543210", "Nashik, Maharashtra", "farmer123"
+            UserRole.FARMER, True, "9876543210", "Nashik, Maharashtra"
         )
         farmer2 = get_or_create_user(
             "farmer2@krishisetu.com", "Suresh Patil (Farmer & Owner)",
-            UserRole.FARMER, True, "9876543211", "Pune, Maharashtra", "farmer123"
+            UserRole.FARMER, True, "9876543211", "Pune, Maharashtra"
         )
         vendor1 = get_or_create_user(
             "vendor@krishisetu.com", "AgriCorp Agro Chemicals",
-            UserRole.VENDOR, False, "9876543220", "Nagpur, Maharashtra", "vendor123"
+            UserRole.VENDOR, False, "9876543220", "Nagpur, Maharashtra"
         )
         admin1 = get_or_create_user(
             "admin@krishisetu.com", "Krishisetu Administrator",
-            UserRole.ADMIN, False, "9876543230", "Mumbai, Maharashtra", "admin123"
+            UserRole.ADMIN, False, "9876543230", "Mumbai, Maharashtra"
         )
         vendor2 = get_or_create_user(
             "vendor2@krishisetu.com", "Kisan Krishi Seva Kendra",
-            UserRole.VENDOR, False, "9823114455", "Kolhapur, Maharashtra", "vendor123"
+            UserRole.VENDOR, False, "9823114455", "Kolhapur, Maharashtra"
         )
         vendor3 = get_or_create_user(
             "vendor3@krishisetu.com", "Godavari Irrigation & Farm Tech",
-            UserRole.VENDOR, False, "9850223344", "Ahmednagar, Maharashtra", "vendor123"
+            UserRole.VENDOR, False, "9850223344", "Ahmednagar, Maharashtra"
         )
         owner3 = get_or_create_user(
             "owner3@krishisetu.com", "Vikram Deshmukh (Machinery Owner)",
-            UserRole.FARMER, True, "9890445566", "Satara, Maharashtra", "farmer123"
+            UserRole.FARMER, True, "9890445566", "Satara, Maharashtra"
         )
 
         # 2. Seed All 14 Full Products
@@ -86,7 +87,7 @@ def seed(force: bool = False):
                 "price": 1650.0,
                 "stock": 95,
                 "description": "ICAR-certified high-yield, yellow-rust resistant wheat seed variety suitable for irrigated and timely sown conditions across northern and central plains. Germination rate above 96%.",
-                "image_url": "/src/assets/images/wheat_seeds_sack_1791500903435.jpg",
+                "image_url": "/assets/images/wheat_seeds_sack_1791500903435.jpg",
             },
             {
                 "product_id": "P002",
@@ -96,7 +97,7 @@ def seed(force: bool = False):
                 "price": 2150.0,
                 "stock": 64,
                 "description": "Extra-long slender grain aromatic Basmati paddy seeds with high market value, strong culm strength, and superior milling recovery. Ideal for Kharif transplanting.",
-                "image_url": "/src/assets/images/basmati_paddy_seeds_1791500920007.jpg",
+                "image_url": "/assets/images/basmati_paddy_seeds_1791500920007.jpg",
             },
             {
                 "product_id": "P003",
@@ -106,7 +107,7 @@ def seed(force: bool = False):
                 "price": 860.0,
                 "stock": 120,
                 "description": "Cruiser-Plus systemic fungicide & insecticide treated F1 hybrid cotton seeds with big boll size, high ginning percentage, and tolerance against pink bollworm and jassids.",
-                "image_url": "/src/assets/images/hybrid_cotton_seeds_1791500931145.jpg",
+                "image_url": "/assets/images/hybrid_cotton_seeds_1791500931145.jpg",
             },
             {
                 "product_id": "P004",
@@ -116,7 +117,7 @@ def seed(force: bool = False):
                 "price": 1920.0,
                 "stock": 48,
                 "description": "Certified bold-seeded yellow maize and high-oil JS-9560 soybean foundation seeds. Features drought tolerance, early maturity (95 days), and shatter-resistant pods.",
-                "image_url": "/src/assets/images/soybean_maize_seeds_1791500943314.jpg",
+                "image_url": "/assets/images/soybean_maize_seeds_1791500943314.jpg",
             },
             {
                 "product_id": "P005",
@@ -126,7 +127,7 @@ def seed(force: bool = False):
                 "price": 1850.0,
                 "stock": 72,
                 "description": "Free-flowing crystalline balanced macronutrient formula (19% N, 19% P, 19% K) for drip fertigation and foliar spray. Boosts vegetative branching, root vigor, and fruit setting.",
-                "image_url": "/src/assets/images/npk_fertilizer_bag_1791500953747.jpg",
+                "image_url": "/assets/images/npk_fertilizer_bag_1791500953747.jpg",
             },
             {
                 "product_id": "P006",
@@ -136,7 +137,7 @@ def seed(force: bool = False):
                 "price": 268.0,
                 "stock": 310,
                 "description": "Government-grade prilled urea coated with natural neem oil to slow nitrification, prevent leaching loss, and deliver sustained nitrogen nutrition to cereal and cash crops.",
-                "image_url": "/src/assets/images/neem_coated_urea_1791500964626.jpg",
+                "image_url": "/assets/images/neem_coated_urea_1791500964626.jpg",
             },
             {
                 "product_id": "P007",
@@ -146,7 +147,7 @@ def seed(force: bool = False):
                 "price": 1580.0,
                 "stock": 55,
                 "description": "Basal dose Di-Ammonium Phosphate paired with Zinc Sulphate Monohydrate 33% to eliminate Khaira disease in paddy and establish deep root architecture in wheat and sugarcane.",
-                "image_url": "/src/assets/images/dap_zinc_fertilizer_1791500980608.jpg",
+                "image_url": "/assets/images/dap_zinc_fertilizer_1791500980608.jpg",
             },
             {
                 "product_id": "P008",
@@ -156,7 +157,7 @@ def seed(force: bool = False):
                 "price": 540.0,
                 "stock": 140,
                 "description": "Earthworm-processed humus-rich organic manure blended with mobilized bio-potash granules and Trichoderma viride. Improves soil water retention, aeration, and microbial life.",
-                "image_url": "/src/assets/images/organic_vermicompost_potash_1791500991903.jpg",
+                "image_url": "/assets/images/organic_vermicompost_potash_1791500991903.jpg",
             },
             {
                 "product_id": "P009",
@@ -166,7 +167,7 @@ def seed(force: bool = False):
                 "price": 1120.0,
                 "stock": 68,
                 "description": "100% organic botanical antifeedant and insect growth regulator effective against whiteflies, aphids, thrips, mites, and leaf miners without harming beneficial pollinators.",
-                "image_url": "/src/assets/images/neem_oil_biopesticide_1791501004700.jpg",
+                "image_url": "/assets/images/neem_oil_biopesticide_1791501004700.jpg",
             },
             {
                 "product_id": "P010",
@@ -176,7 +177,7 @@ def seed(force: bool = False):
                 "price": 890.0,
                 "stock": 42,
                 "description": "Dual-action systemic crop protection pack containing Azoxystrobin + Tebuconazole fungicide and Thiamethoxam insecticide for rapid control of blight, rust, and stem borers.",
-                "image_url": "/src/assets/images/crop_fungicide_insecticide_1791501015614.jpg",
+                "image_url": "/assets/images/crop_fungicide_insecticide_1791501015614.jpg",
             },
             {
                 "product_id": "P011",
@@ -186,7 +187,7 @@ def seed(force: bool = False):
                 "price": 3450.0,
                 "stock": 28,
                 "description": "UV-stabilized Virgin Grade PE-100 HDPE drip irrigation lateral coil with pre-fitted cylindrical emitters at 40cm spacing, PVC ball valves, and brass impact sprinkler heads.",
-                "image_url": "/src/assets/images/hdpe_irrigation_pipes_1791501025898.jpg",
+                "image_url": "/assets/images/hdpe_irrigation_pipes_1791501025898.jpg",
             },
             {
                 "product_id": "P012",
@@ -196,7 +197,7 @@ def seed(force: bool = False):
                 "price": 5800.0,
                 "stock": 19,
                 "description": "Heavy-duty ISI-marked 6 kg/cm² quick-coupled PVC portable irrigation pipes (6m lengths) with galvanized latch couplers and a 1.5-inch adjustable brass rain gun on tripod stand.",
-                "image_url": "/src/assets/images/rain_gun_sprinkler_pipes_1791501234370.jpg",
+                "image_url": "/assets/images/rain_gun_sprinkler_pipes_1791501234370.jpg",
             },
             {
                 "product_id": "P013",
@@ -206,7 +207,7 @@ def seed(force: bool = False):
                 "price": 2650.0,
                 "stock": 34,
                 "description": "High-pressure diaphragm pump rechargeable knapsack sprayer capable of spraying 18–20 tanks per charge. Includes telescopic brass lance, pressure regulator gauge, and 4-nozzle set.",
-                "image_url": "/src/assets/images/battery_knapsack_sprayer_1791501046903.jpg",
+                "image_url": "/assets/images/battery_knapsack_sprayer_1791501046903.jpg",
             },
             {
                 "product_id": "P014",
@@ -216,7 +217,7 @@ def seed(force: bool = False):
                 "price": 7400.0,
                 "stock": 8,
                 "description": "2-stroke 42cc petrol engine motorized orchard mist blower reaching up to 11 meters horizontal spray throw. Ideal for mango, pomegranate, vineyard, and tall field crops.",
-                "image_url": "/src/assets/images/power_mist_blower_sprayer_1791501245816.jpg",
+                "image_url": "/assets/images/power_mist_blower_sprayer_1791501245816.jpg",
             },
         ]
 
@@ -240,7 +241,7 @@ def seed(force: bool = False):
                 "rate": 650.0,
                 "rate_unit": RateUnit.HOUR,
                 "location": "Nashik, Maharashtra",
-                "image_url": "/src/assets/images/mahindra_red_tractor_1791501058296.jpg",
+                "image_url": "/assets/images/mahindra_red_tractor_1791501058296.jpg",
             },
             {
                 "rental_id": "R002",
@@ -253,7 +254,7 @@ def seed(force: bool = False):
                 "rate": 780.0,
                 "rate_unit": RateUnit.HOUR,
                 "location": "Pune, Maharashtra",
-                "image_url": "/src/assets/images/john_deere_green_tractor_1791501071564.jpg",
+                "image_url": "/assets/images/john_deere_green_tractor_1791501071564.jpg",
             },
             {
                 "rental_id": "R003",
@@ -266,7 +267,7 @@ def seed(force: bool = False):
                 "rate": 580.0,
                 "rate_unit": RateUnit.HOUR,
                 "location": "Satara, Maharashtra",
-                "image_url": "/src/assets/images/swaraj_blue_tractor_1791501084071.jpg",
+                "image_url": "/assets/images/swaraj_blue_tractor_1791501084071.jpg",
             },
             {
                 "rental_id": "R004",
@@ -279,7 +280,7 @@ def seed(force: bool = False):
                 "rate": 420.0,
                 "rate_unit": RateUnit.HOUR,
                 "location": "Nashik, Maharashtra",
-                "image_url": "/src/assets/images/rotavator_rotary_tiller_1791501094685.jpg",
+                "image_url": "/assets/images/rotavator_rotary_tiller_1791501094685.jpg",
             },
             {
                 "rental_id": "R005",
@@ -292,7 +293,7 @@ def seed(force: bool = False):
                 "rate": 1950.0,
                 "rate_unit": RateUnit.HOUR,
                 "location": "Pune, Maharashtra",
-                "image_url": "/src/assets/images/combine_harvester_machine_1791501105447.jpg",
+                "image_url": "/assets/images/combine_harvester_machine_1791501105447.jpg",
             },
             {
                 "rental_id": "R006",
@@ -305,7 +306,7 @@ def seed(force: bool = False):
                 "rate": 1750.0,
                 "rate_unit": RateUnit.HOUR,
                 "location": "Kolhapur, Maharashtra",
-                "image_url": "/src/assets/images/paddy_combine_harvester_1791501270303.jpg",
+                "image_url": "/assets/images/paddy_combine_harvester_1791501270303.jpg",
             },
             {
                 "rental_id": "R007",
@@ -318,7 +319,7 @@ def seed(force: bool = False):
                 "rate": 320.0,
                 "rate_unit": RateUnit.HOUR,
                 "location": "Nashik, Maharashtra",
-                "image_url": "/src/assets/images/spring_tyne_cultivator_1791501117714.jpg",
+                "image_url": "/assets/images/spring_tyne_cultivator_1791501117714.jpg",
             },
             {
                 "rental_id": "R008",
@@ -331,7 +332,7 @@ def seed(force: bool = False):
                 "rate": 400.0,
                 "rate_unit": RateUnit.HOUR,
                 "location": "Ahmednagar, Maharashtra",
-                "image_url": "/src/assets/images/seed_cum_fertilizer_drill_1791501128600.jpg",
+                "image_url": "/assets/images/seed_cum_fertilizer_drill_1791501128600.jpg",
             },
             {
                 "rental_id": "R009",
@@ -344,7 +345,7 @@ def seed(force: bool = False):
                 "rate": 380.0,
                 "rate_unit": RateUnit.HOUR,
                 "location": "Nashik, Maharashtra",
-                "image_url": "/src/assets/images/tractor_boom_sprayer_1791501140854.jpg",
+                "image_url": "/assets/images/tractor_boom_sprayer_1791501140854.jpg",
             },
             {
                 "rental_id": "R010",
@@ -357,7 +358,7 @@ def seed(force: bool = False):
                 "rate": 550.0,
                 "rate_unit": RateUnit.HOUR,
                 "location": "Satara, Maharashtra",
-                "image_url": "/src/assets/images/laser_land_leveler_plough_1791501258441.jpg",
+                "image_url": "/assets/images/laser_land_leveler_plough_1791501258441.jpg",
             },
         ]
 
@@ -365,6 +366,16 @@ def seed(force: bool = False):
             existing = db.query(Equipment).filter(Equipment.name == eq["name"]).first()
             if not existing:
                 db.add(Equipment(**eq))
+        db.commit()
+
+        # Align the demo catalog with the current rental listing API.
+        from backend.models import EquipmentListing
+        for eq in db.query(Equipment).all():
+            if not db.query(EquipmentListing).filter(EquipmentListing.rental_id == eq.rental_id).first():
+                db.add(EquipmentListing(owner_id=eq.owner_id, equipment_name=eq.name, category=eq.type.value,
+                    description=eq.description, specifications=eq.specifications, price_per_day=eq.rate,
+                    total_quantity=max(1, eq.stock_quantity), location=eq.location, listing_status="active",
+                    image_url=eq.image_url, rental_id=eq.rental_id))
         db.commit()
 
         # 4. FCFS Bookings Demo
@@ -403,7 +414,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--force",
         action="store_true",
-        help="Allow seeding even when DEMO_MODE is false",
+        help="Deprecated; seeding is restricted to local demo SQLite",
     )
     args = parser.parse_args()
     try:

@@ -12,7 +12,7 @@ from backend.models import User, Product, CartItem, Order, OrderItem, Equipment,
 from backend.config import settings
 
 config = context.config
-config.set_main_option("sqlalchemy.url", settings.sqlalchemy_database_url)
+config.set_main_option("sqlalchemy.url", settings.sqlalchemy_database_url.replace("%", "%%"))
 
 
 if config.config_file_name is not None:

@@ -34,7 +34,7 @@ export const VendorOrders: React.FC = () => {
       await api.updateOrderStatus(orderId, newStatus);
       await fetchOrders();
     } catch (e: any) {
-      alert(e.message || 'Error updating order status');
+      alert(e.response?.data?.detail || e.message || 'Error updating order status');
     }
   };
 
@@ -55,7 +55,7 @@ export const VendorOrders: React.FC = () => {
         <div>
           <h1 className="text-3xl font-black text-slate-900 tracking-tight">Customer Orders & Dispatches</h1>
           <p className="text-sm text-slate-500 mt-1">
-            Update order fulfillment status from Placed to Confirmed, Shipped, or Delivered.
+            Update fulfillment after the order payment has been verified.
           </p>
         </div>
 

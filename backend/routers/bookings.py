@@ -8,7 +8,8 @@ from backend.models import BookingRequest, BookingStatus, Equipment, User, UserR
 from backend.schemas import BookingCreate, BookingResponse
 from backend.auth import get_current_user
 from backend.config import settings
-from backend.scheduler import promote_next_in_queue
+from backend.scheduler import promote_next_in_queue, renumber_queue
+from backend.locking import lock_row
 
 router = APIRouter(prefix="/api/bookings", tags=["Equipment Bookings & FCFS Queue"])
 
@@ -48,8 +49,8 @@ def create_booking(
         .with_for_update()
         .first()
     )
-    if not eq:
-        raise HTTPException(status_code=404, detail="Equipment not found.")
+    if not eq or eq.availability_status == "DEACTIVATED" or eq.stock_quantity <= 0:
+        raise HTTPException(status_code=404, detail="Available equipment not found.")
 
     now = datetime.now(timezone.utc)
 
@@ -98,8 +99,6 @@ def create_booking(
             .filter(
                 BookingRequest.equipment_id == booking_in.equipment_id,
                 BookingRequest.status == BookingStatus.QUEUED,
-                BookingRequest.start_date < booking_in.end_date,
-                BookingRequest.end_date > booking_in.start_date,
             )
             .count()
         )
@@ -186,11 +185,15 @@ def confirm_booking(
     b = db.query(BookingRequest).filter(BookingRequest.id == id).first()
     if not b:
         raise HTTPException(status_code=404, detail="Booking request not found")
+    lock_row(db, Equipment, Equipment.id, b.equipment_id)
+    db.refresh(b)
     if b.farmer_id != current_user.id and current_user.role != UserRole.ADMIN:
         raise HTTPException(status_code=403, detail="Not authorized to confirm this booking")
     if b.status != BookingStatus.CONFIRMATION_PENDING:
         raise HTTPException(status_code=400, detail=f"Cannot confirm booking in status '{b.status.value}'")
 
+    if not b.confirmation_deadline or b.confirmation_deadline.replace(tzinfo=timezone.utc) <= datetime.now(timezone.utc):
+        raise HTTPException(status_code=400, detail="Booking confirmation window has expired.")
     b.status = BookingStatus.CONFIRMED
     b.confirmation_deadline = None
     db.commit()
@@ -207,6 +210,8 @@ def cancel_booking(
     b = db.query(BookingRequest).filter(BookingRequest.id == id).first()
     if not b:
         raise HTTPException(status_code=404, detail="Booking request not found")
+    lock_row(db, Equipment, Equipment.id, b.equipment_id)
+    db.refresh(b)
     if b.farmer_id != current_user.id and current_user.role != UserRole.ADMIN:
         if not b.equipment or b.equipment.owner_id != current_user.id:
             raise HTTPException(status_code=403, detail="Not authorized to cancel this booking")
@@ -217,34 +222,15 @@ def cancel_booking(
             detail=f"Cannot cancel booking in status '{b.status.value}'.",
         )
 
-    # Lock equipment row so queue promotion/renumbering is serialized
-    if db.bind and db.bind.dialect.name == "sqlite":
-        db.query(Equipment).filter(Equipment.id == b.equipment_id).update(
-            {Equipment.id: Equipment.id}, synchronize_session=False
-        )
-    db.query(Equipment).filter(Equipment.id == b.equipment_id).with_for_update().first()
-
     prev_status = b.status
     b.status = BookingStatus.CANCELLED
     b.queue_position = None
-    now = datetime.now(timezone.utc)
-
+    b.confirmation_deadline = None
+    db.flush()
     if prev_status in (BookingStatus.CONFIRMATION_PENDING, BookingStatus.CONFIRMED):
-        promote_next_in_queue(db, b, now=now)
-    elif prev_status == BookingStatus.QUEUED:
-        remaining = (
-            db.query(BookingRequest)
-            .filter(
-                BookingRequest.equipment_id == b.equipment_id,
-                BookingRequest.status == BookingStatus.QUEUED,
-                BookingRequest.start_date < b.end_date,
-                BookingRequest.end_date > b.start_date,
-            )
-            .order_by(BookingRequest.queue_position.asc(), BookingRequest.created_at.asc(), BookingRequest.id.asc())
-            .all()
-        )
-        for idx, q_item in enumerate(remaining, start=1):
-            q_item.queue_position = idx
+        promote_next_in_queue(db, b)
+    else:
+        renumber_queue(db, b.equipment_id)
 
     db.commit()
     db.refresh(b)

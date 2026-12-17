@@ -200,6 +200,18 @@ def test_payment_create_and_verify_security_and_idempotency(client, db_session, 
     )
     assert r_other.status_code == 403
 
+    # Real verification also checks captured amount using a mocked provider response.
+    from types import SimpleNamespace
+    from backend import gateway
+    provider_payment = {"order_id": "order_real_123", "amount": 60000, "currency": "INR", "status": "authorized"}
+    monkeypatch.setattr(gateway, "gateway_client", lambda: SimpleNamespace(
+        payment=SimpleNamespace(fetch=lambda _: provider_payment)))
+    rejected = client.post("/api/payments/verify", json={
+        "order_id": order_id, "razorpay_order_id": "order_real_123",
+        "razorpay_payment_id": "pay_real_1", "razorpay_signature": sig,
+    }, headers=_auth_header(farmer_a))
+    assert rejected.status_code == 400
+    provider_payment["status"] = "captured"
     # Valid signature by Farmer A -> 200 and idempotent
     r_ok1 = client.post(
         "/api/payments/verify",

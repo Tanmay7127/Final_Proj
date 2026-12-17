@@ -5,6 +5,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
 from backend.database import get_db
+from backend.locking import lock_row
 from backend.models import OrderItem, Product, User, UserRole
 from backend.schemas import ProductCreate, ProductUpdate, ProductResponse
 from backend.auth import get_current_user, require_roles
@@ -93,7 +94,7 @@ def create_product(
     current_user: User = Depends(require_roles([UserRole.VENDOR, UserRole.ADMIN])),
     db: Session = Depends(get_db),
 ):
-    availability = prod_in.availability_status or (
+    availability = (
         "OUT_OF_STOCK" if prod_in.stock <= 0 else "LOW_STOCK" if prod_in.stock <= 15 else "IN_STOCK"
     )
     max_attempts = 1 if prod_in.product_id else 5
@@ -132,17 +133,18 @@ def update_product(
     current_user: User = Depends(require_roles([UserRole.VENDOR, UserRole.ADMIN])),
     db: Session = Depends(get_db),
 ):
-    product = db.query(Product).filter(Product.id == id).first()
+    product = lock_row(db, Product, Product.id, id)
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
     if product.vendor_id != current_user.id and current_user.role != UserRole.ADMIN:
         raise HTTPException(status_code=403, detail="Not authorized to edit this product")
 
     update_data = prod_update.model_dump(exclude_unset=True) if hasattr(prod_update, "model_dump") else prod_update.dict(exclude_unset=True)
+    update_data = {key: value for key, value in update_data.items() if value is not None}
     for field, val in update_data.items():
         setattr(product, field, val)
 
-    if "stock" in update_data and "availability_status" not in update_data:
+    if "stock" in update_data or "availability_status" in update_data:
         product.availability_status = (
             "OUT_OF_STOCK" if product.stock <= 0 else "LOW_STOCK" if product.stock <= 15 else "IN_STOCK"
         )
@@ -159,7 +161,7 @@ def delete_product(
     current_user: User = Depends(require_roles([UserRole.VENDOR, UserRole.ADMIN])),
     db: Session = Depends(get_db),
 ):
-    product = db.query(Product).filter(Product.id == id).first()
+    product = lock_row(db, Product, Product.id, id)
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
     if product.vendor_id != current_user.id and current_user.role != UserRole.ADMIN:
