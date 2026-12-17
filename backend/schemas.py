@@ -265,6 +265,9 @@ class AdminStatsResponse(BaseModel):
     total_products: int
     total_orders: int
     total_bookings: int
+    pending_rental_requests: int
+    active_queue_entries: int
+    completed_rentals: int
     total_revenue: float
 
 
@@ -396,6 +399,32 @@ class RentalQueueResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+# Admin-only view of the current rental module. Keep contact and payment
+# information out of the public and ordinary farmer/owner response models.
+class AdminRentalRecordResponse(RentalRecordResponse):
+    owner_id: int
+    owner_name: str
+    owner_phone: Optional[str] = None
+    equipment_reference: Optional[str] = None
+    paid_amount: float
+    can_cancel: bool
+
+
+class AdminRentalQueueResponse(RentalQueueResponse):
+    owner_id: int
+    owner_name: str
+    owner_phone: Optional[str] = None
+    equipment_reference: Optional[str] = None
+    farmer_phone: Optional[str] = None
+    location: Optional[str] = None
+
+
+class AdminRentalActivityResponse(BaseModel):
+    rentals: List[AdminRentalRecordResponse]
+    queue: List[AdminRentalQueueResponse]
+    legacy_bookings: List[BookingResponse]
+
 
 class AvailabilityCheckResponse(BaseModel):
     listing_id: int

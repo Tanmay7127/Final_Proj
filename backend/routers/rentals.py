@@ -540,9 +540,12 @@ def update_rental_status(
         raise HTTPException(status_code=404, detail="Rental record not found.")
 
     listing = lock_row(db, EquipmentListing, EquipmentListing.listing_id, rental.listing_id)
-    db.refresh(rental)
     if not listing:
         raise HTTPException(status_code=404, detail="Associated equipment listing not found.")
+    # Serialize status changes with payments, which also lock this rental row.
+    rental = lock_row(db, RentalRecord, RentalRecord.rental_id, rental_id)
+    if not rental:
+        raise HTTPException(status_code=404, detail="Rental record not found.")
 
     is_owner = listing.owner_id == current_user.id
     is_farmer = rental.farmer_id == current_user.id
@@ -591,6 +594,15 @@ def update_rental_status(
 
     if new_status == "cancelled" and rental.razorpay_order_id:
         raise HTTPException(409, "Reconcile the online payment before cancelling this rental.")
+    if new_status == "cancelled" and is_admin and not is_farmer and not is_owner:
+        if current_status not in {"pending", "approved"}:
+            raise HTTPException(409, "An administrator cannot cancel a rental already in progress.")
+        paid = db.query(RentalPayment).filter(
+            RentalPayment.rental_id == rental.rental_id,
+            RentalPayment.payment_status == "successful",
+        ).first()
+        if paid:
+            raise HTTPException(409, "Reconcile the recorded payment before administrator cancellation.")
     rental.rental_status = new_status
     rental.updated_at = datetime.now(timezone.utc)
 
@@ -614,7 +626,14 @@ def update_rental_status(
             link="/bookings",
         )
     elif new_status == "cancelled":
-        if current_user.id == rental.farmer_id:
+        if is_admin and not is_farmer and not is_owner:
+            for user_id, link in [(rental.farmer_id, "/bookings"), (listing.owner_id, "/owner/bookings")]:
+                create_notification(
+                    db, user_id=user_id, title="Rental Cancelled by Administrator",
+                    message=f"Rental #{rental.rental_id} for {listing.equipment_name} was cancelled by the administrator.",
+                    type="RENTAL_CANCELLED", link=link,
+                )
+        elif current_user.id == rental.farmer_id:
             create_notification(
                 db,
                 user_id=listing.owner_id,
@@ -966,6 +985,12 @@ def leave_rental_queue(
     if entry.queue_status not in {"waiting", "notified"}:
         raise HTTPException(status_code=400, detail="Queue entry is no longer active.")
     entry.queue_status = "cancelled"
+    if current_user.role == UserRole.ADMIN and entry.farmer_id != current_user.id:
+        create_notification(
+            db, user_id=entry.farmer_id, title="Queue Entry Cancelled by Administrator",
+            message=f"Your waiting-list entry #{entry.queue_id} for {entry.listing.equipment_name} was cancelled by the administrator.",
+            type="QUEUE_CANCELLED", link="/bookings",
+        )
     renumber_rental_queue(db, listing_id)
     process_queue_notifications(db, listing_id)
     db.commit()
